@@ -100,6 +100,12 @@ public class PickService {
 
     @Transactional
     public void createPick(Long userId, PickCreate request) {
+        createPick(userId, request, null);
+    }
+
+    /// @param coverUrl 검수를 통과한 사진 커버(`PickCoverService.approvedCoverUrl`), null이면 앨범 커버
+    @Transactional
+    public void createPick(Long userId, PickCreate request, String coverUrl) {
         List<Long> trackIds = request.trackIds();
         Map<Long, Track> trackById = trackRepository.findAllById(trackIds).stream()
                 .collect(Collectors.toMap(Track::getId, t -> t));
@@ -110,7 +116,7 @@ public class PickService {
         String title = validatedTitle(request.title());
         String description = validatedDescription(request.description());
         User user = userRepository.findById(userId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-        Pick newPick = pickRepository.save(Pick.create(user, title, description));
+        Pick newPick = pickRepository.save(Pick.create(user, title, description, coverUrl));
 
         List<PickTrack> pickTracks = IntStream.range(0, trackIds.size())
                 .mapToObj(i -> PickTrack.create(newPick, trackById.get(trackIds.get(i)), i))

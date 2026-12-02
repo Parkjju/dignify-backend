@@ -44,7 +44,8 @@ public class PickBoardService {
     private final UserHypeTrackRepository userHypeTrackRepository;
 
     /// 카드 재료. `tracks`는 재생 순서, 꺼진 곡은 뺀 뒤다(재생되는 곡만 센다).
-    record Entry(String kind, Long id, String title, User owner, String description, Instant publishedAt, List<Track> tracks) {}
+    /// `coverUrl`은 직접 올린 사진일 때만, 아니면 null(첫 곡 앨범).
+    record Entry(String kind, Long id, String title, User owner, String description, String coverUrl, Instant publishedAt, List<Track> tracks) {}
 
     record Ranked(Entry entry, String reason) {}
 
@@ -240,14 +241,14 @@ public class PickBoardService {
                 .collect(Collectors.groupingBy(pt -> pt.getPick().getId(), Collectors.mapping(PickTrack::getTrack, Collectors.toList())));
         return picks.stream()
                 .filter(p -> tracksByPick.containsKey(p.getId()))
-                .map(p -> new Entry(USER, p.getId(), p.getTitle(), p.getUser(), p.getDescription(), p.getCreatedAt(), tracksByPick.get(p.getId())))
+                .map(p -> new Entry(USER, p.getId(), p.getTitle(), p.getUser(), p.getDescription(), p.getCoverUrl(), p.getCreatedAt(), tracksByPick.get(p.getId())))
                 .toList();
     }
 
     private List<Entry> editorEntries(List<CurationSet> sets) {
         Map<Long, Track> tracks = tracksById(sets.stream().flatMap(s -> s.getTrackIds().stream()).toList());
         return sets.stream()
-                .map(s -> new Entry(EDITOR, s.getId(), s.getTitle(), null, null, s.getPublishedAt(), inOrder(s.getTrackIds(), tracks)))
+                .map(s -> new Entry(EDITOR, s.getId(), s.getTitle(), null, null, null, s.getPublishedAt(), inOrder(s.getTrackIds(), tracks)))
                 .filter(e -> !e.tracks().isEmpty())
                 .toList();
     }
@@ -255,7 +256,7 @@ public class PickBoardService {
     private List<Entry> weeklyEntries(List<WeeklyPick> weeklies) {
         Map<Long, Track> tracks = tracksById(weeklies.stream().flatMap(w -> w.getTrackIds().stream()).toList());
         return weeklies.stream()
-                .map(w -> new Entry(WEEKLY, w.getId(), null, null, null, w.getCreatedAt(), inOrder(w.getTrackIds(), tracks)))
+                .map(w -> new Entry(WEEKLY, w.getId(), null, null, null, null, w.getCreatedAt(), inOrder(w.getTrackIds(), tracks)))
                 .filter(e -> !e.tracks().isEmpty())
                 .toList();
     }
@@ -314,7 +315,7 @@ public class PickBoardService {
                         e.publishedAt(),
                         e.tracks().size(),
                         topGenres(e.tracks(), 2),
-                        e.tracks().getFirst().getArtworkUrl(),
+                        e.coverUrl() != null ? e.coverUrl() : e.tracks().getFirst().getArtworkUrl(),
                         e.description(),
                         user ? fires.getOrDefault(e.id(), 0L) : 0L,
                         user && mine.contains(e.id()),

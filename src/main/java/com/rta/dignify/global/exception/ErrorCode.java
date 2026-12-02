@@ -49,6 +49,12 @@ public enum ErrorCode {
     PICK_DOES_NOT_EXIST(HttpStatus.NOT_FOUND, "픽이 존재하지 않습니다."),
     PICK_TITLE_BLOCKED(HttpStatus.BAD_REQUEST, "입력하신 내용에 제한이 되는 단어가 포함되어 있습니다."),
     PICK_DESCRIPTION_INVALID(HttpStatus.BAD_REQUEST, "한 줄 소개는 100자, 줄바꿈 3개까지입니다."),
+    // 앱이 이 코드로만 「다른 사진을 업로드해 주세요」 팝업을 띄운다. 나머지 커버 오류는 일반 실패(토스트 + 재시도).
+    PICK_COVER_BLOCKED(HttpStatus.UNPROCESSABLE_ENTITY, "커뮤니티 가이드라인에 맞지 않아 커버로 쓸 수 없는 사진입니다."),
+    PICK_COVER_NOT_FOUND(HttpStatus.NOT_FOUND, "커버 사진을 찾지 못했습니다."),
+    PICK_COVER_INVALID(HttpStatus.BAD_REQUEST, "커버 사진은 5MB 이하 JPEG만 올릴 수 있습니다."),
+    PICK_COVER_DAILY_LIMIT(HttpStatus.TOO_MANY_REQUESTS, "오늘은 커버 사진을 더 올릴 수 없습니다."),
+    PICK_COVER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "커버 사진 처리에 실패했습니다. 잠시 뒤 다시 시도해 주세요."),
 
     // Reaction domain
     INVALID_EMOJI(HttpStatus.BAD_REQUEST, "유효하지 않은 이모지입니다."),

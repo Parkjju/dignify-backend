@@ -5,12 +5,17 @@ import com.rta.dignify.dto.pick.*;
 import com.rta.dignify.global.exception.BusinessException;
 import com.rta.dignify.global.exception.ErrorCode;
 import com.rta.dignify.service.PickBoardService;
+import com.rta.dignify.service.PickCoverService;
 import com.rta.dignify.service.PickService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.util.List;
 
 @RequiredArgsConstructor
 @RequestMapping("/picks")
@@ -18,6 +23,7 @@ import org.springframework.web.bind.annotation.*;
 public class PickController {
     private final PickService pickService;
     private final PickBoardService pickBoardService;
+    private final PickCoverService pickCoverService;
 
     // ---- 1.4.0 Picks 화면(`TODO.md` P1-d). 전부 게스트 허용 — 주간 추천만 본인 것이 있어야 보인다. ----
 
@@ -63,7 +69,23 @@ public class PickController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public void create(@AuthenticationPrincipal Long userId, @RequestBody @Valid PickCreate request) {
-        pickService.createPick(userId, request);
+        // 검수(Vision)를 픽 저장 트랜잭션 밖에서 먼저 — 외부 호출 동안 DB 커넥션을 잡지 않는다.
+        String coverUrl = pickCoverService.approvedCoverUrl(userId, request.coverPhotoId());
+        pickService.createPick(userId, request, coverUrl);
+    }
+
+    /// 앱이 정사각 1080px JPEG로 잘라 multipart `file`로 올린다. 검수는 여기서 안 하고 픽을 올릴 때 한다.
+    @PostMapping(value = "/cover-photos", consumes = "multipart/form-data")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CoverPhotoResponse uploadCoverPhoto(@AuthenticationPrincipal Long userId, @RequestParam("file") MultipartFile file) throws IOException {
+        return pickCoverService.upload(userId, file.getBytes());
+    }
+
+    /// 「내 사진」 — 최신순, 차단된 사진 제외. GET `/picks/**`가 게스트 허용이라 여기서 막는다.
+    @GetMapping("/cover-photos")
+    public List<CoverPhotoResponse> getMyCoverPhotos(@AuthenticationPrincipal Long userId) {
+        if (userId == null) throw new BusinessException(ErrorCode.AUTH_REQUIRED);
+        return pickCoverService.myPhotos(userId);
     }
 
     @DeleteMapping("/{pickId}")

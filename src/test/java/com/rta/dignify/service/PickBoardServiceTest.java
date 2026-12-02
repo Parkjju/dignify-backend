@@ -180,7 +180,7 @@ class PickBoardServiceTest {
     @Test
     @DisplayName("한 줄 소개: 저장되고, 100자·줄바꿈 3개를 넘으면 막는다")
     void description() {
-        pickService.createPick(author.getId(), new PickCreate(null, List.of(liked.getId()), " 비 오는 날\n퇴근길 "));
+        pickService.createPick(author.getId(), new PickCreate(null, List.of(liked.getId()), " 비 오는 날\n퇴근길 ", null));
         Pick saved = pickRepository.findActiveByUserId(author.getId()).getFirst();
         assertThat(saved.getDescription()).isEqualTo("비 오는 날\n퇴근길");
 

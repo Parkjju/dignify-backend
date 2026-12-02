@@ -32,6 +32,10 @@ public class Pick extends BaseTimeEntity {
     @Column(name = "description", length = 100)
     private String description;
 
+    /// 직접 올린 사진 커버(`pick_cover_photos.url`을 복사). null이면 첫 곡 앨범 커버를 따라간다.
+    @Column(name = "cover_url", length = 300)
+    private String coverUrl;
+
     @Column(name = "is_official", nullable = false)
     private Boolean isOfficial = false;
 
@@ -68,9 +72,10 @@ public class Pick extends BaseTimeEntity {
         return new Pick(user, title, isOfficial);
     }
 
-    public static Pick create(User user, String title, String description) {
+    public static Pick create(User user, String title, String description, String coverUrl) {
         Pick pick = new Pick(user, title, false);
         pick.description = description;
+        pick.coverUrl = coverUrl;
         return pick;
     }
 
