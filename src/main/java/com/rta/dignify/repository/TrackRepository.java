@@ -97,6 +97,10 @@ public interface TrackRepository extends JpaRepository<Track, Long> {
     @Query("SELECT t FROM Track t JOIN FETCH t.genre WHERE t.id IN :ids")
     List<Track> findAllByIdInFetchGenre(@Param("ids") List<Long> ids);
 
+    /// 픽 취향 맞춤용 — 내가 좋아요한 곡 전부(아티스트·장르를 본다).
+    @Query("SELECT t FROM Track t JOIN FETCH t.genre WHERE t.id IN (SELECT uht.track.id FROM UserHypeTrack uht WHERE uht.user.id = :userId)")
+    List<Track> findHypedByUserIdFetchGenre(@Param("userId") Long userId);
+
     List<Track> findByExternalIdIn(List<String> externalIds);
 
     long countByKoCheckedFalse();

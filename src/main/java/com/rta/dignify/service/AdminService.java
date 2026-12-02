@@ -1,6 +1,7 @@
 package com.rta.dignify.service;
 
 import com.rta.dignify.client.itunes.ITunesAPIClient;
+import com.rta.dignify.domain.CurationSet;
 import com.rta.dignify.domain.CurationTrack;
 import com.rta.dignify.domain.PushLog;
 import com.rta.dignify.domain.RequestStatus;
@@ -18,6 +19,7 @@ import com.rta.dignify.dto.itunes.ItunesItem;
 import com.rta.dignify.global.exception.BusinessException;
 import com.rta.dignify.global.exception.ErrorCode;
 import com.rta.dignify.repository.ArtistRequestRepository;
+import com.rta.dignify.repository.CurationSetRepository;
 import com.rta.dignify.repository.CurationTrackRepository;
 import com.rta.dignify.repository.PushLogRepository;
 import com.rta.dignify.repository.TrackRepository;
@@ -31,6 +33,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -53,6 +56,7 @@ public class AdminService {
     private final ITunesAPIClient iTunesAPIClient;
     private final KoEnrichmentBatchService koEnrichmentBatchService;
     private final ArtistIdBackfillService artistIdBackfillService;
+    private final CurationSetRepository curationSetRepository;
 
     @Transactional(readOnly = true)
     public List<FeedItem> getCurationSet() {
@@ -63,8 +67,15 @@ public class AdminService {
 
     /// 받은 목록이 곧 세트다 — 여기 없는 곡은 전부 내려간다. 적은 순서대로 앞에 나온다.
     /// 부분 추가/삭제로 나누지 않는 이유는 화면이 항상 현재 세트를 통째로 들고 편집하기 때문이다.
+    ///
+    /// 곡이 있으면 `curation_sets`에 한 벌을 남긴다(Picks의 에디터 픽). **제목이 직전 세트와 같으면 그 행을 고친다** —
+    /// 순서만 바로잡으려 다시 [적용]할 때마다 에디터 픽이 하나씩 늘면 안 된다. 비우기(내리기)는 기록하지 않는다.
     @Transactional
-    public List<FeedItem> replaceCurationSet(List<Long> trackIds) {
+    public List<FeedItem> replaceCurationSet(String title, List<Long> trackIds) {
+        String trimmedTitle = title == null ? "" : title.strip();
+        if (!trackIds.isEmpty() && trimmedTitle.isEmpty()) {
+            throw new BusinessException(ErrorCode.METHOD_ARGUMENT_NOT_VALID, "세트 제목이 필요합니다(Picks 에디터 픽 제목).");
+        }
         Map<Long, Track> tracks = trackRepository.findAllById(trackIds).stream()
                 .collect(Collectors.toMap(Track::getId, Function.identity()));
         // 없는 id가 섞이면 통째로 막는다. 한 자리 틀린 id가 조용히 빠진 채 세트가 나가면 안 된다.
@@ -86,7 +97,18 @@ public class AdminService {
                 curationTrackRepository.save(CurationTrack.create(tracks.get(trackId), priority));
             }
         }
+        if (!trackIds.isEmpty()) {
+            curationSetRepository.findAllByOrderByPublishedAtDescIdDesc().stream().findFirst()
+                    .filter(latest -> latest.getTitle().equals(trimmedTitle))
+                    .ifPresentOrElse(latest -> latest.reviseTracks(List.copyOf(trackIds)),
+                            () -> curationSetRepository.save(CurationSet.create(trimmedTitle, List.copyOf(trackIds), Instant.now())));
+        }
         return getCurationSet();
+    }
+
+    @Transactional(readOnly = true)
+    public String getLatestCurationTitle() {
+        return curationSetRepository.findAllByOrderByPublishedAtDescIdDesc().stream().findFirst().map(CurationSet::getTitle).orElse(null);
     }
 
     @Transactional(readOnly = true)

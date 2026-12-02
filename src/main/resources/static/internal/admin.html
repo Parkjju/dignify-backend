@@ -87,13 +87,14 @@
       </div>
       <div class="col">
         <h2>이번 세트 (위에서부터 노출)</h2>
+        <div class="row"><input id="setTitle" placeholder="세트 제목 — Picks 에디터 픽 제목 (예: 11월 5주차 특집)"></div>
         <div class="list" id="set"></div>
         <div class="bar">
           <button class="primary" onclick="applySet()">이 세트로 적용</button>
           <button onclick="loadSet()">되돌리기</button>
           <span class="muted" id="setInfo"></span>
         </div>
-        <p class="muted">적용하면 목록에 없는 곡은 전부 내려간다. 미리듣기는 ▶.</p>
+        <p class="muted">적용하면 목록에 없는 곡은 전부 내려간다. 미리듣기는 ▶. 제목이 직전 세트와 같으면 그 에디터 픽을 고치고, 다르면 새 에디터 픽이 생긴다.</p>
       </div>
     </div>
   </section>
@@ -335,14 +336,20 @@ function renderSet() {
 }
 
 function loadSet() {
-  run(async () => { setItems = await api('GET', '/internal/admin/curation'); renderSet(); });
+  run(async () => {
+    setItems = await api('GET', '/internal/admin/curation');
+    $('#setTitle').value = (await api('GET', '/internal/admin/curation/title')).title || '';
+    renderSet();
+  });
 }
 
 function applySet() {
+  const title = $('#setTitle').value.trim();
+  if (setItems.length && !title) { toast('세트 제목을 적어 주세요'); return; }
   const names = setItems.map((t, i) => `${i + 1}. ${t.artistName} - ${t.trackName}`).join('\n');
-  if (!confirm(`이 ${setItems.length}곡을 세트로 내보낸다. 목록에 없는 곡은 전부 내려간다.\n\n${names}`)) return;
+  if (!confirm(`「${title}」 ${setItems.length}곡을 세트로 내보낸다. 목록에 없는 곡은 전부 내려간다.\n\n${names}`)) return;
   run(async () => {
-    setItems = await api('PUT', '/internal/admin/curation', setItems.map(t => t.trackId));
+    setItems = await api('PUT', '/internal/admin/curation', { title, trackIds: setItems.map(t => t.trackId) });
     renderSet();
     toast('세트 적용 완료');
   });

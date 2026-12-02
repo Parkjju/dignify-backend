@@ -48,6 +48,7 @@ public enum ErrorCode {
     // Pick domain
     PICK_DOES_NOT_EXIST(HttpStatus.NOT_FOUND, "픽이 존재하지 않습니다."),
     PICK_TITLE_BLOCKED(HttpStatus.BAD_REQUEST, "입력하신 내용에 제한이 되는 단어가 포함되어 있습니다."),
+    PICK_DESCRIPTION_INVALID(HttpStatus.BAD_REQUEST, "한 줄 소개는 100자, 줄바꿈 3개까지입니다."),
 
     // Reaction domain
     INVALID_EMOJI(HttpStatus.BAD_REQUEST, "유효하지 않은 이모지입니다."),

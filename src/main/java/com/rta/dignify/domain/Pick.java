@@ -28,6 +28,10 @@ public class Pick extends BaseTimeEntity {
     @Column(name = "title", length = 120)
     private String title;
 
+    /// 한 줄 소개(선택). 100자·줄바꿈 3개는 `PickService.validatedDescription`이 막는다.
+    @Column(name = "description", length = 100)
+    private String description;
+
     @Column(name = "is_official", nullable = false)
     private Boolean isOfficial = false;
 
@@ -62,6 +66,12 @@ public class Pick extends BaseTimeEntity {
 
     public static Pick create(User user, String title, Boolean isOfficial) {
         return new Pick(user, title, isOfficial);
+    }
+
+    public static Pick create(User user, String title, String description) {
+        Pick pick = new Pick(user, title, false);
+        pick.description = description;
+        return pick;
     }
 
     public void delete() {

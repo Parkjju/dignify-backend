@@ -15,6 +15,7 @@ import com.rta.dignify.service.SeedPickService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -35,11 +36,20 @@ public class AdminController {
         return adminService.getCurationSet();
     }
 
-    /// 본문의 목록이 곧 세트다(전체 교체). 빈 배열이면 세트가 비워진다.
+    /// 본문의 목록이 곧 세트다(전체 교체). 빈 배열이면 세트가 비워진다. 제목은 Picks 에디터 픽 제목.
     @PutMapping("/curation")
-    public List<FeedItem> replaceCurationSet(@RequestHeader("X-Cron-Secret") String secret, @RequestBody List<Long> trackIds) {
+    public List<FeedItem> replaceCurationSet(@RequestHeader("X-Cron-Secret") String secret, @RequestBody CurationSetUpdate request) {
         internalSecrets.verifyAdmin(secret);
-        return adminService.replaceCurationSet(trackIds);
+        return adminService.replaceCurationSet(request.title(), request.trackIds() == null ? List.of() : request.trackIds());
+    }
+
+    public record CurationSetUpdate(String title, List<Long> trackIds) {}
+
+    /// 화면이 제목 칸을 채우는 용도. 같은 제목으로 다시 적용하면 직전 세트를 고친다(새 에디터 픽이 안 생긴다).
+    @GetMapping("/curation/title")
+    public Map<String, String> getLatestCurationTitle(@RequestHeader("X-Cron-Secret") String secret) {
+        internalSecrets.verifyAdmin(secret);
+        return Collections.singletonMap("title", adminService.getLatestCurationTitle());
     }
 
     @GetMapping("/artist-requests")

@@ -19,4 +19,16 @@ public interface PickRepository extends JpaRepository<Pick, Long> {
             "ORDER BY p.isOfficial ASC, p.id DESC"
     )
     List<Pick> findPage(@Param("curOfficial") Boolean curOfficial, @Param("curPickId") Long curPickId, @Param("ownerId") Long ownerId, Pageable pageable);
+
+    /// 「내 취향과 겹치는 Pick」 후보 전부. ponytail: 픽 수백 개 규모라 통째로 읽어 자바에서 순위를 매긴다.
+    /// 수천 개가 되면 후보를 최근 N개로 자르거나 순위를 하루 단위로 캐시한다.
+    @Query("SELECT p FROM Pick p JOIN FETCH p.user WHERE p.isDeleted = FALSE")
+    List<Pick> findAllActive();
+
+    /// 「새로 올라온 Pick」 — 최신순. 시드 픽도 섞는다(`is_official`로 정렬하지 않는다).
+    @Query("SELECT p FROM Pick p JOIN FETCH p.user WHERE p.isDeleted = FALSE AND (:cursor IS NULL OR p.id < :cursor) ORDER BY p.id DESC")
+    List<Pick> findLatest(@Param("cursor") Long cursor, Pageable pageable);
+
+    @Query("SELECT p FROM Pick p JOIN FETCH p.user WHERE p.isDeleted = FALSE AND p.user.id = :userId ORDER BY p.id DESC")
+    List<Pick> findActiveByUserId(@Param("userId") Long userId);
 }

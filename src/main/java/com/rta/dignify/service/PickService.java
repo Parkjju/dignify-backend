@@ -108,8 +108,9 @@ public class PickService {
         }
 
         String title = validatedTitle(request.title());
+        String description = validatedDescription(request.description());
         User user = userRepository.findById(userId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-        Pick newPick = pickRepository.save(Pick.create(user, title, false));
+        Pick newPick = pickRepository.save(Pick.create(user, title, description));
 
         List<PickTrack> pickTracks = IntStream.range(0, trackIds.size())
                 .mapToObj(i -> PickTrack.create(newPick, trackById.get(trackIds.get(i)), i))
@@ -183,6 +184,34 @@ public class PickService {
      * @return trim한 제목, 또는 제목 없음을 뜻하는 null
      * @throws BusinessException 금칙어가 걸리면 400 PICK_TITLE_BLOCKED
      */
+    static final int DESCRIPTION_MAX_LENGTH = 100;
+    static final int DESCRIPTION_MAX_NEWLINES = 3;
+
+    /**
+     * 한 줄 소개. 앱도 같은 한도로 막지만 서버가 정본이다 — 상세 화면이 「3줄 + 더보기」라 줄바꿈 폭탄이 화면을 민다.
+     * 빈 값은 제목과 같은 이유로 null로 접고, 금칙어는 제목과 같은 필터·같은 에러코드로 막는다(앱이 문구를 그대로 띄운다).
+     *
+     * @throws BusinessException 100자 또는 줄바꿈 3개를 넘으면 400 PICK_DESCRIPTION_INVALID, 금칙어면 400 PICK_TITLE_BLOCKED
+     */
+    static String validatedDescription(String description) {
+        if (description == null) return null;
+        String trimmed = description.strip();
+        if (trimmed.isEmpty()) return null;
+        // \r\n도 한 번으로 센다 — 앱은 \n만 보내지만 길이 한도에서 두 글자로 세여 억울하게 막히지 않게.
+        String normalized = trimmed.replace("\r\n", "\n");
+        if (normalized.codePointCount(0, normalized.length()) > DESCRIPTION_MAX_LENGTH
+                || normalized.chars().filter(c -> c == '\n').count() > DESCRIPTION_MAX_NEWLINES) {
+            throw new BusinessException(ErrorCode.PICK_DESCRIPTION_INVALID);
+        }
+        if (ProfanityFilter.contains(normalized)) {
+            throw new BusinessException(ErrorCode.PICK_TITLE_BLOCKED,
+                    "ko".equals(LocaleContextHolder.getLocale().getLanguage())
+                            ? "쓸 수 없는 표현이 있어요. 소개를 바꿔주세요."
+                            : "That description contains a word we can't allow. Try another one.");
+        }
+        return normalized;
+    }
+
     static String validatedTitle(String title) {
         // trim 후 빈 문자열은 NULL로 접는다 — 빈 문자열과 NULL이 둘 다 "제목 없음"이면
         // 클라의 폴백 제목 판정이 두 갈래로 갈린다.
