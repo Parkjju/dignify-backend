@@ -135,8 +135,16 @@
         </div>
         <div class="row"><label><input type="checkbox" id="pForce" style="width:auto"> 로컬 새벽인 유저에게도 발송 (FORCE)</label></div>
         <div class="bar"><button class="primary danger" onclick="sendPush()">발송</button></div>
+        <div class="row" style="margin-top:10px">
+          <label style="white-space:nowrap">예약 (한국 시간)</label>
+          <input type="datetime-local" id="pAt" step="300">
+          <button onclick="schedulePush()">예약</button>
+        </div>
         <p class="muted">보낸 그대로 알림에 뜬다(번역 없음). 기본은 기기 로컬 09~22시인 유저에게만.<br>
-          큐레이션 세트를 알리는 푸시는 TYPE을 <b>큐레이션</b>으로 — 공지로 보내면 눌러도 세트가 아니라 일반 피드가 열린다.</p>
+          큐레이션 세트를 알리는 푸시는 TYPE을 <b>큐레이션</b>으로 — 공지로 보내면 눌러도 세트가 아니라 일반 피드가 열린다.<br>
+          예약은 5분마다 확인해서 보낸다(예약 시각 + 최대 5분). 동의·빌드·야간 규칙은 보내는 순간 기준으로 걸린다.</p>
+        <h2 style="margin-top:18px">예약 목록 <button onclick="loadScheduled()" style="margin-left:8px">새로고침</button></h2>
+        <div id="scheduled"></div>
       </div>
       <div class="col">
         <h2>등록된 기기</h2>
@@ -607,6 +615,62 @@ function sendPush() {
   });
 }
 
+/* ---------- 예약 발송 ---------- */
+// 입력·표시 모두 한국 시간. 운영자 브라우저가 미국 시간대라 브라우저 로컬로 읽으면 어긋난다.
+const KST = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const kstHour = d => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', hour: 'numeric', hourCycle: 'h23' }).format(d));
+const SCHEDULE_STATUS = { PENDING: '대기', SENDING: '발송 중', SENT: '발송됨', FAILED: '실패', CANCELED: '취소' };
+
+function schedulePush() {
+  const title = $('#pTitle').value.trim(), body = $('#pBody').value.trim();
+  if (!title || !body) return toast('제목과 본문을 채울 것');
+  const to = $('#pTo').value.trim(), minBuild = $('#pBuild').value.trim(), at = $('#pAt').value;
+  if (to && !/^\d+$/.test(to)) return toast('TO는 userId(숫자)여야 한다');
+  if (minBuild && !/^\d+$/.test(minBuild)) return toast('MIN_BUILD는 빌드 번호(숫자)여야 한다');
+  if (!at) return toast('예약 시각을 고를 것');
+  const sendAt = new Date(at + ':00+09:00');
+  if (sendAt <= new Date()) return toast('예약 시각이 이미 지났다(한국 시간 기준)');
+  const type = $('#pType').value, force = $('#pForce').checked, h = kstHour(sendAt);
+  // 광고성(큐레이션)은 FORCE로도 21시(야간 동의자 22시) 컷을 못 넘는다. 공지는 FORCE 없으면 22시 컷.
+  let warn = '';
+  if (!to && type === 'curation' && (h < 9 || h >= 21)) warn = '\n\n⚠ 광고성 푸시인데 한국 21~09시다. 야간 동의자만(22시 전까지) 받고 나머지는 빠진다.';
+  else if (!to && !force && (h < 9 || h >= 22)) warn = '\n\n⚠ 한국 22~09시다. FORCE가 없어 한국 유저는 전부 빠진다.';
+  if (!confirm(`${KST.format(sendAt)} (한국)에 ${to ? 'uid ' + to : '전체 유저'}에게 예약한다.\n\n${title}\n${body}${warn}`)) return;
+  run(async () => {
+    await api('POST', '/internal/push/scheduled', {
+      push: { title, body, type, force, userId: to ? Number(to) : null, minBuild: minBuild ? Number(minBuild) : null },
+      sendAt: sendAt.toISOString()
+    });
+    toast('예약했다 — ' + KST.format(sendAt));
+    loadScheduled();
+  });
+}
+
+function loadScheduled() {
+  run(async () => {
+    const list = await api('GET', '/internal/push/scheduled');
+    if (!list.length) return $('#scheduled').innerHTML = '<p class="muted">예약 없음</p>';
+    $('#scheduled').innerHTML = `<table><tr><th>예약 시각(한국)</th><th>문구</th><th>대상</th><th>상태</th></tr>
+      ${list.map(p => {
+        const cond = [p.userId != null ? `uid ${p.userId}` : '전체', p.minBuild != null ? `빌드≥${p.minBuild}` : '',
+                      p.type === 'curation' ? '큐레이션' : '', p.force ? 'FORCE' : ''].filter(Boolean).join(' · ');
+        const st = SCHEDULE_STATUS[p.status] + (p.status === 'SENT' ? ` ${p.sent}대` : '')
+          + (p.status === 'FAILED' ? `<br><span class="muted">${esc(p.error)}</span>` : '')
+          + (p.status === 'PENDING' ? ` <button onclick="cancelScheduled(${p.id})">취소</button>` : '');
+        return `<tr><td>${KST.format(new Date(p.sendAt))}</td><td><b>${esc(p.title)}</b><br><span class="muted">${esc(p.body)}</span></td><td>${cond}</td><td>${st}</td></tr>`;
+      }).join('')}</table>`;
+  });
+}
+
+function cancelScheduled(id) {
+  if (!confirm('이 예약을 취소한다.')) return;
+  run(async () => {
+    await api('POST', `/internal/push/scheduled/${id}/cancel`);
+    toast('취소했다');
+    loadScheduled();
+  });
+}
+
 /* ---------- 픽 시딩 ---------- */
 let seedItems = [];
 
@@ -788,7 +852,7 @@ async function backfillArtistId() {
 }
 
 /* ---------- 탭 ---------- */
-const loaders = { curation: loadSet, artist: loadRequests, push: loadUsers, pushlog: loadPushLogs, seed: loadSeed,
+const loaders = { curation: loadSet, artist: loadRequests, push: () => { loadUsers(); loadScheduled(); }, pushlog: loadPushLogs, seed: loadSeed,
                   stats: () => { loadGenreStats(); loadKoPending(); loadArtistIdPending(); } };
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
