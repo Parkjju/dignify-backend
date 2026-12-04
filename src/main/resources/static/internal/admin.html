@@ -372,7 +372,7 @@ function loadRequests() {
     $('#requests').innerHTML = requests.length ? requests.map((r, i) => `<div class="item">
       <div class="t"><b>${esc(r.artistName)}</b><span>#${r.id} · ${esc(r.nickname)}(uid ${r.userId}) · ${new Date(r.createdAt).toLocaleDateString()} · 피드 ${r.trackCount}곡</span></div>
       <button onclick="prefillArtist(${i})">수집</button>
-      <button onclick="prefillPush(${r.userId})">푸시</button>
+      <button onclick="prefillPush(${i})">푸시</button>
       <button onclick="resolve(${r.id}, 'ADDED')">추가완료</button>
       <button onclick="resolve(${r.id}, 'CANCELED')">거절</button>
     </div>`).join('') : '<p class="muted">대기중인 요청 없음</p>';
@@ -495,10 +495,13 @@ function resolve(id, status) {
   });
 }
 
-// 요청 목록에서 바로 그 유저에게 쏘러 간다. 문구는 사람이 쓴다 — 번역이 없어서
-// 유저 언어를 보고 써야 하고, 몇 건을 묶어 보내는지도 그때그때 다르다.
-function prefillPush(userId) {
-  $('#pTo').value = userId;
+// 요청 목록에서 바로 그 유저에게 쏘러 간다. 등록 안내 템플릿(한국어)을 채워 두고, 보내기 전에 사람이 고친다 —
+// 아티스트명은 요청에 들어온 표기 그대로라 어색할 수 있고, 여러 건을 묶어 보낼 때도 있다.
+function prefillPush(i) {
+  const r = requests[i];
+  $('#pTo').value = r.userId;
+  $('#pTitle').value = `${r.artistName}의 곡들이 등록되었어요 🎧`;
+  $('#pBody').value = '추가된 곡을 들으러 가볼까요?🏃🏃🏃';
   $('[data-tab="push"]').click();
   $('#pTitle').focus();
 }
