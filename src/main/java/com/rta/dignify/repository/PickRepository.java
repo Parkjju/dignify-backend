@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface PickRepository extends JpaRepository<Pick, Long> {
     // 1. 첫페이지 curOfficial NULL fetch
@@ -28,6 +29,8 @@ public interface PickRepository extends JpaRepository<Pick, Long> {
     /// 「새로 올라온 Pick」 — 최신순. 시드 픽도 섞는다(`is_official`로 정렬하지 않는다).
     @Query("SELECT p FROM Pick p JOIN FETCH p.user WHERE p.isDeleted = FALSE AND (:cursor IS NULL OR p.id < :cursor) ORDER BY p.id DESC")
     List<Pick> findLatest(@Param("cursor") Long cursor, Pageable pageable);
+
+    Optional<Pick> findFirstByUserIdAndIsDeletedFalseOrderByIdDesc(Long userId);
 
     @Query("SELECT p FROM Pick p JOIN FETCH p.user WHERE p.isDeleted = FALSE AND p.user.id = :userId ORDER BY p.id DESC")
     List<Pick> findActiveByUserId(@Param("userId") Long userId);

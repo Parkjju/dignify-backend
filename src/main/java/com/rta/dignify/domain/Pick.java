@@ -32,9 +32,14 @@ public class Pick extends BaseTimeEntity {
     @Column(name = "description", length = 100)
     private String description;
 
-    /// 직접 올린 사진 커버(`pick_cover_photos.url`을 복사). null이면 첫 곡 앨범 커버를 따라간다.
+    /// 직접 올린 사진 커버(`pick_cover_photos.url`을 복사). null이면 앨범 커버다(`coverTrackId`).
     @Column(name = "cover_url", length = 300)
     private String coverUrl;
+
+    /// 앨범을 커버로 고른 곡. null이면(구버전 앱 포함) 첫 곡을 따라간다.
+    /// 앨범 주소를 `coverUrl`에 복사하지 않는 이유: 사진 커버와 구분이 안 되고, 앨범 이미지가 바뀌어도 옛 주소가 남는다.
+    @Column(name = "cover_track_id")
+    private Long coverTrackId;
 
     @Column(name = "is_official", nullable = false)
     private Boolean isOfficial = false;
@@ -72,10 +77,10 @@ public class Pick extends BaseTimeEntity {
         return new Pick(user, title, isOfficial);
     }
 
-    public static Pick create(User user, String title, String description, String coverUrl) {
+    public static Pick create(User user, String title, String description, String coverUrl, Long coverTrackId) {
         Pick pick = new Pick(user, title, false);
         pick.description = description;
-        pick.coverUrl = coverUrl;
+        pick.changeCover(coverUrl, coverTrackId);
         return pick;
     }
 
@@ -93,6 +98,15 @@ public class Pick extends BaseTimeEntity {
 
     public void changeTitle(String title) {
         this.title = title;
+    }
+
+    public void changeDescription(String description) {
+        this.description = description;
+    }
+
+    public void changeCover(String coverUrl, Long coverTrackId) {
+        this.coverUrl = coverUrl;
+        this.coverTrackId = coverTrackId;
     }
 
     /// 반응 마일스톤 푸시를 보낸 지점을 기록한다(§10.5).

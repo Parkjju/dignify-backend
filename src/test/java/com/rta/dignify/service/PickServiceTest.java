@@ -11,6 +11,7 @@ import com.rta.dignify.dto.pick.PickReactionCount;
 import com.rta.dignify.dto.pick.PickReactionRequest;
 import com.rta.dignify.dto.pick.PickResponse;
 import com.rta.dignify.dto.pick.PickTitleUpdate;
+import com.rta.dignify.dto.pick.PickUpdate;
 import com.rta.dignify.global.exception.BusinessException;
 import com.rta.dignify.global.exception.ErrorCode;
 import com.rta.dignify.repository.GenreRepository;
@@ -19,11 +20,13 @@ import com.rta.dignify.repository.PickRepository;
 import com.rta.dignify.repository.PickTrackRepository;
 import com.rta.dignify.repository.TrackRepository;
 import com.rta.dignify.repository.UserRepository;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -32,6 +35,8 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -52,6 +57,8 @@ public class PickServiceTest {
     @Autowired PickTrackRepository pickTrackRepository;
     @Autowired PickReactionRepository pickReactionRepository;
     @Autowired PickService pickService;
+    @Autowired PickBoardService pickBoardService;
+    @Autowired EntityManager entityManager;
 
     User owner;
     User other;
@@ -291,7 +298,134 @@ public class PickServiceTest {
         assertNotFound(() -> pickService.updateTitle(other.getId(), pickId, new PickTitleUpdate("남이 고침")));
     }
 
+    @Test
+    @DisplayName("같은 내용을 곧바로 다시 올리면 픽이 안 늘어난다 - 응답만 못 받은 재시도")
+    void repostingTheSamePickIsIgnored() {
+        pickService.createPick(owner.getId(), new PickCreate("재시도", trackIds(0, 1)));
+        pickService.createPick(owner.getId(), new PickCreate(" 재시도 ", trackIds(0, 1)));
+        assertThat(pickRepository.findActiveByUserId(owner.getId())).hasSize(1);
+
+        pickService.createPick(other.getId(), new PickCreate("재시도", trackIds(0, 1)));   // 다른 유저
+        assertThat(pickRepository.findActiveByUserId(other.getId())).hasSize(1);
+        pickService.createPick(owner.getId(), new PickCreate("재시도", trackIds(1, 0)));   // 순서가 다르면 다른 픽
+        pickService.createPick(owner.getId(), new PickCreate("재시도", trackIds(1, 0), null, null, tracks.get(0).getId()));
+        assertThat(pickRepository.findActiveByUserId(owner.getId())).hasSize(3);
+
+        pickService.deletePick(owner.getId(), lastPick().getId());   // 지우고 다시 올린 건 재시도가 아니다
+        pickService.createPick(owner.getId(), new PickCreate("재시도", trackIds(1, 0), null, null, tracks.get(0).getId()));
+        assertThat(pickRepository.findActiveByUserId(owner.getId())).hasSize(3);
+    }
+
+    /// 첫 요청이 저장 중일 때 재시도가 겹치는 경우. 커밋이 실제로 일어나야 해서 테스트 트랜잭션을 끄고 손으로 치운다.
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @DisplayName("같은 게시 요청이 동시에 와도 픽은 하나다")
+    void concurrentRepostsMakeOnePick() {
+        try {
+            CompletableFuture.allOf(IntStream.range(0, 4)
+                    .mapToObj(i -> CompletableFuture.runAsync(() -> pickService.createPick(owner.getId(), new PickCreate("동시", trackIds(0, 1)))))
+                    .toArray(CompletableFuture[]::new)).join();
+            assertThat(pickRepository.findActiveByUserId(owner.getId())).hasSize(1);
+        } finally {
+            userRepository.deleteAll(List.of(owner, other));   // 픽은 FK CASCADE로 같이 지워진다
+            Genre genre = tracks.getFirst().getGenre();
+            trackRepository.deleteAll(tracks);
+            genreRepository.delete(genre);
+        }
+    }
+
+    @Test
+    @DisplayName("고른 곡의 앨범이 커버가 되고 순서를 바꿔도 그 곡에 남는다 - 안 고르면 첫 곡을 따라간다")
+    void coverFollowsChosenTrack() {
+        pickService.createPick(owner.getId(), new PickCreate(null, trackIds(0, 1, 2), null, null, tracks.get(1).getId()));
+        Long pickId = lastPick().getId();
+        assertThat(coverOf(pickId)).isEqualTo("https://example.com/art1.jpg");
+
+        update(pickId, null, trackIds(2, 1, 0), tracks.get(1).getId(), false);
+        assertThat(coverOf(pickId)).isEqualTo("https://example.com/art1.jpg");
+
+        deactivate(1);   // 고른 곡이 꺼지면 첫 곡
+        assertThat(coverOf(pickId)).isEqualTo("https://example.com/art2.jpg");
+
+        update(pickId, null, trackIds(0, 2), null, false);
+        assertThat(coverOf(pickId)).isEqualTo("https://example.com/art0.jpg");
+    }
+
+    @Test
+    @DisplayName("픽 수정: 순서를 뒤집고, 앱이 모르는 비활성 곡은 맨 뒤에 남긴다. 소개가 없으면 지운다")
+    void updateReordersAndKeepsInactiveTracks() {
+        pickService.createPick(owner.getId(), new PickCreate("처음", trackIds(0, 1, 2), "소개", null, null));
+        Long pickId = lastPick().getId();
+
+        update(pickId, "뒤집기", trackIds(2, 1, 0), null, false);
+        assertThat(order(pickId)).isEqualTo(trackIds(2, 1, 0));
+        assertThat(lastPick().getTitle()).isEqualTo("뒤집기");
+        assertThat(lastPick().getDescription()).isNull();
+
+        deactivate(2);   // 맨 앞 곡이 꺼졌다
+        update(pickId, "뒤집기", trackIds(0, 1), null, false);
+        assertThat(order(pickId)).isEqualTo(trackIds(0, 1, 2));
+        assertThat(pickTrackRepository.findPickTracksByPickIds(List.of(pickId)))
+                .extracting(PickTrack::getPosition).containsExactly(0, 1, 2);
+    }
+
+    @Test
+    @DisplayName("픽 수정: keepCover면 사진이 남고, 없으면 첫 곡으로 돌아간다")
+    void updateKeepsPhotoCoverOnlyWhenAsked() {
+        pickService.createPick(owner.getId(), new PickCreate(null, trackIds(0, 1)), "https://photo/1.jpg");
+        Long pickId = lastPick().getId();
+
+        update(pickId, "제목만", trackIds(1, 0), null, true);
+        assertThat(coverOf(pickId)).isEqualTo("https://photo/1.jpg");
+        update(pickId, "제목만", trackIds(1, 0), null, false);
+        assertThat(coverOf(pickId)).isEqualTo("https://example.com/art1.jpg");
+    }
+
+    @Test
+    @DisplayName("픽 수정이 막히면 아무것도 안 바뀐다 - 금칙어 · 곡 추가/중복/누락 · 남의 픽")
+    void rejectedUpdateChangesNothing() {
+        pickService.createPick(owner.getId(), new PickCreate("원래", trackIds(0, 1), "원래 소개", null, null));
+        Long pickId = lastPick().getId();
+
+        assertThatThrownBy(() -> pickService.updatePick(owner.getId(), pickId,
+                new PickUpdate("새 제목", trackIds(1, 0), "병신같은 소개", null, null, false), null))
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PICK_TITLE_BLOCKED);
+        for (List<Long> bad : List.of(trackIds(1, 0, 2), trackIds(1, 1), trackIds(1))) {
+            assertThatThrownBy(() -> update(pickId, "새 제목", bad, null, false))
+                    .hasFieldOrPropertyWithValue("errorCode", ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        assertNotFound(() -> pickService.updatePick(other.getId(), pickId,
+                new PickUpdate("남이 고침", trackIds(1, 0), null, null, null, false), null));
+
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(lastPick().getTitle()).isEqualTo("원래");
+        assertThat(lastPick().getDescription()).isEqualTo("원래 소개");
+        assertThat(order(pickId)).isEqualTo(trackIds(0, 1));
+    }
+
     // MARK: helpers
+
+    /// 수정하고 DB에 실제로 쓴 뒤 다시 읽게 한다 — 영속성 컨텍스트만 보면 유니크 충돌을 못 잡는다.
+    private void update(Long pickId, String title, List<Long> trackIds, Long coverTrackId, boolean keepCover) {
+        pickService.updatePick(owner.getId(), pickId, new PickUpdate(title, trackIds, null, null, coverTrackId, keepCover), null);
+        entityManager.flush();
+        entityManager.clear();
+    }
+
+    private void deactivate(int index) {
+        entityManager.createQuery("UPDATE Track t SET t.isActive = FALSE WHERE t.id = :id")
+                .setParameter("id", tracks.get(index).getId()).executeUpdate();
+        entityManager.clear();
+    }
+
+    private List<Long> order(Long pickId) {
+        return pickTrackRepository.findPickTracksByPickIds(List.of(pickId)).stream().map(pt -> pt.getTrack().getId()).toList();
+    }
+
+    private String coverOf(Long pickId) {
+        return pickBoardService.detail(owner.getId(), "user", pickId).pick().coverUrl();
+    }
 
     private List<Long> trackIds(int... indexes) {
         return Arrays.stream(indexes).mapToObj(i -> tracks.get(i).getId()).toList();

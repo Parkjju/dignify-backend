@@ -44,7 +44,7 @@ public class PickBoardService {
     private final UserHypeTrackRepository userHypeTrackRepository;
 
     /// 카드 재료. `tracks`는 재생 순서, 꺼진 곡은 뺀 뒤다(재생되는 곡만 센다).
-    /// `coverUrl`은 직접 올린 사진일 때만, 아니면 null(첫 곡 앨범).
+    /// `coverUrl`은 직접 올린 사진이나 고른 곡의 앨범일 때만, 아니면 null(첫 곡 앨범).
     record Entry(String kind, Long id, String title, User owner, String description, String coverUrl, Instant publishedAt, List<Track> tracks) {}
 
     record Ranked(Entry entry, String reason) {}
@@ -241,8 +241,15 @@ public class PickBoardService {
                 .collect(Collectors.groupingBy(pt -> pt.getPick().getId(), Collectors.mapping(PickTrack::getTrack, Collectors.toList())));
         return picks.stream()
                 .filter(p -> tracksByPick.containsKey(p.getId()))
-                .map(p -> new Entry(USER, p.getId(), p.getTitle(), p.getUser(), p.getDescription(), p.getCoverUrl(), p.getCreatedAt(), tracksByPick.get(p.getId())))
+                .map(p -> new Entry(USER, p.getId(), p.getTitle(), p.getUser(), p.getDescription(), chosenCover(p, tracksByPick.get(p.getId())), p.getCreatedAt(), tracksByPick.get(p.getId())))
                 .toList();
+    }
+
+    /// 사진 → 고른 곡의 앨범 → null. `tracks`는 활성 곡뿐이라 고른 곡이 꺼졌으면 null로 떨어져 첫 곡을 따라간다.
+    private static String chosenCover(Pick pick, List<Track> tracks) {
+        if (pick.getCoverUrl() != null) return pick.getCoverUrl();
+        return tracks.stream().filter(t -> t.getId().equals(pick.getCoverTrackId()))
+                .map(Track::getArtworkUrl).findFirst().orElse(null);
     }
 
     private List<Entry> editorEntries(List<CurationSet> sets) {

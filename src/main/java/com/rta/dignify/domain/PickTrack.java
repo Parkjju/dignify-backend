@@ -43,4 +43,8 @@ public class PickTrack extends BaseTimeEntity {
     public static PickTrack create(Pick pick, Track track, Integer position) {
         return new PickTrack(pick, track, position);
     }
+
+    public void moveTo(int position) {
+        this.position = position;
+    }
 }

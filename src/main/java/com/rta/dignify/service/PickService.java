@@ -15,9 +15,13 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -30,6 +34,8 @@ public class PickService {
     static final Set<String> ALLOWED_EMOJIS = Set.of("🔥", "🫶", "🥲", "🪩", "👀");
     /// 100 이후는 안 보낸다 — 이 규모에서 도달할 일이 없고, 도달하면 그때 정한다.
     static final Set<Long> REACTION_MILESTONES = Set.of(1L, 5L, 10L, 20L, 50L, 100L);
+
+    static final Duration REPOST_WINDOW = Duration.ofMinutes(10);
 
     private final PickReactionRepository pickReactionRepository;
     private final PickTrackRepository pickTrackRepository;
@@ -115,8 +121,10 @@ public class PickService {
 
         String title = validatedTitle(request.title());
         String description = validatedDescription(request.description());
-        User user = userRepository.findById(userId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-        Pick newPick = pickRepository.save(Pick.create(user, title, description, coverUrl));
+        // 잠가 두고 판정한다 — 첫 요청이 아직 저장 중일 때 재시도가 들어와도 줄을 선다.
+        User user = userRepository.findByIdForUpdate(userId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (isRepost(userId, title, description, coverUrl, request)) return;
+        Pick newPick = pickRepository.save(Pick.create(user, title, description, coverUrl, request.coverTrackId()));
 
         List<PickTrack> pickTracks = IntStream.range(0, trackIds.size())
                 .mapToObj(i -> PickTrack.create(newPick, trackById.get(trackIds.get(i)), i))
@@ -124,13 +132,25 @@ public class PickService {
         pickTrackRepository.saveAll(pickTracks);
     }
 
+    /// 게시는 됐는데 앱이 응답을 못 받아 유저가 「올리기」를 다시 누른 요청인가. 맞으면 새로 안 만들고 성공(201)으로 답한다.
+    ///
+    /// ponytail: 요청 키 없이 내용으로 가른다 — 앱을 안 고쳐도 되고 구버전에도 듣는다. 직전 픽 하나와만 견주므로
+    /// 유저가 실패한 줄 알고 내용을 고쳐 올리면 둘이 된다. 그게 실제로 보이면 앱이 요청 키를 보내게 한다.
+    private boolean isRepost(Long userId, String title, String description, String coverUrl, PickCreate request) {
+        return pickRepository.findFirstByUserIdAndIsDeletedFalseOrderByIdDesc(userId)
+                .filter(p -> p.getCreatedAt().isAfter(Instant.now().minus(REPOST_WINDOW)))
+                .filter(p -> Objects.equals(p.getTitle(), title)
+                        && Objects.equals(p.getDescription(), description)
+                        && Objects.equals(p.getCoverUrl(), coverUrl)
+                        && Objects.equals(p.getCoverTrackId(), request.coverTrackId()))
+                .filter(p -> pickTrackRepository.findPickTracksByPickIds(List.of(p.getId())).stream()
+                        .map(pt -> pt.getTrack().getId()).toList().equals(request.trackIds()))
+                .isPresent();
+    }
+
     @Transactional
     public void deletePick(Long userId, Long pickId) {
-        Pick pick = pickRepository.findById(pickId).orElseThrow(() -> new BusinessException(ErrorCode.PICK_DOES_NOT_EXIST));
-        if (pick.getIsDeleted() || !pick.getUser().getId().equals(userId)) {
-            throw new BusinessException(ErrorCode.PICK_DOES_NOT_EXIST);
-        }
-        pick.delete();
+        ownPick(userId, pickId).delete();
     }
 
     @Transactional
@@ -175,11 +195,55 @@ public class PickService {
 
     @Transactional
     public void updateTitle(Long userId, Long pickId, PickTitleUpdate request) {
-        Pick pick = pickRepository.findById(pickId).orElseThrow(() -> new BusinessException(ErrorCode.PICK_DOES_NOT_EXIST));
-        if (pick.getIsDeleted() || !pick.getUser().getId().equals(userId)) {
-            throw new BusinessException(ErrorCode.PICK_DOES_NOT_EXIST);
+        ownPick(userId, pickId).changeTitle(validatedTitle(request.title()));
+    }
+
+    /// 제목·소개·커버·곡 순서를 통째로 바꾼다. 🔥·재생 수·올린 시각은 그대로다.
+    /// 검증을 전부 끝낸 뒤에 바꾼다 — 하나라도 막히면 아무것도 안 바뀐다.
+    ///
+    /// @param coverUrl 검수를 통과한 새 사진 커버(`PickCoverService.approvedCoverUrl`), 없으면 null
+    @Transactional
+    public void updatePick(Long userId, Long pickId, PickUpdate request, String coverUrl) {
+        Pick pick = ownPick(userId, pickId);
+        String title = validatedTitle(request.title());
+        String description = validatedDescription(request.description());
+        reorder(pickId, request.trackIds());
+
+        pick.changeTitle(title);
+        pick.changeDescription(description);
+        if (!request.keepCover()) pick.changeCover(coverUrl, request.coverTrackId());
+    }
+
+    /// 순서만 바꾼다. 픽에 없는 곡·두 번 온 곡·빠진 활성 곡은 400.
+    /// 빠진 곡이 비활성이면 맨 뒤에 남긴다 — 상세가 활성 곡만 내려 줘서 앱은 그 곡이 있는 줄 모른다.
+    private void reorder(Long pickId, List<Long> trackIds) {
+        List<PickTrack> current = pickTrackRepository.findPickTracksByPickIds(List.of(pickId));
+        Map<Long, PickTrack> rest = new LinkedHashMap<>();
+        current.forEach(pt -> rest.put(pt.getTrack().getId(), pt));
+
+        List<PickTrack> next = new ArrayList<>();
+        for (Long trackId : trackIds) {
+            PickTrack pickTrack = rest.remove(trackId);
+            if (pickTrack == null) throw new BusinessException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+            next.add(pickTrack);
         }
-        pick.changeTitle(validatedTitle(request.title()));
+        if (rest.values().stream().anyMatch(pt -> pt.getTrack().getIsActive())) {
+            throw new BusinessException(ErrorCode.METHOD_ARGUMENT_NOT_VALID);
+        }
+        next.addAll(rest.values());
+        if (next.equals(current)) return;
+
+        // uq_pick_pos는 행마다 바로 검사한다 — 안 쓰는 음수로 전부 비켜 둔 뒤에 새 자리를 매긴다.
+        for (int i = 0; i < next.size(); i++) next.get(i).moveTo(-1 - i);
+        pickTrackRepository.flush();
+        for (int i = 0; i < next.size(); i++) next.get(i).moveTo(i);
+    }
+
+    /// 남의 픽·지운 픽·없는 픽을 전부 같은 404로 답한다(존재를 숨긴다).
+    private Pick ownPick(Long userId, Long pickId) {
+        return pickRepository.findById(pickId)
+                .filter(p -> !p.getIsDeleted() && p.getUser().getId().equals(userId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.PICK_DOES_NOT_EXIST));
     }
 
     /**

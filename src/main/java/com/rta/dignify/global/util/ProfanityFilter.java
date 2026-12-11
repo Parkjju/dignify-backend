@@ -27,8 +27,11 @@ public final class ProfanityFilter {
     }
 
     public static boolean contains(String text) {
-        String normalized = NOT_LETTER_OR_DIGIT.matcher(text.toLowerCase(Locale.ROOT)).replaceAll("");
-        return BLOCKED_WORDS.stream().anyMatch(normalized::contains);
+        return BLOCKED_WORDS.stream().anyMatch(normalize(text)::contains);
+    }
+
+    private static String normalize(String text) {
+        return NOT_LETTER_OR_DIGIT.matcher(text.toLowerCase(Locale.ROOT)).replaceAll("");
     }
 
     private static Set<String> load() {
@@ -44,7 +47,10 @@ public final class ProfanityFilter {
                 if (trimmed.isEmpty() || trimmed.startsWith("#")) {
                     continue;
                 }
-                words.add(trimmed);
+                // 목록도 입력과 같은 규칙으로 접는다 — 안 그러면 공백·기호·대문자가 섞인 줄은 영영 안 걸린다.
+                // 기호뿐인 줄은 빈 문자열이 되고, 빈 문자열은 모든 입력에 「포함」되므로 버린다.
+                String word = normalize(trimmed);
+                if (!word.isEmpty()) words.add(word);
             }
         } catch (IOException e) {
             throw new UncheckedIOException("금칙어 목록을 불러오지 못했습니다: " + BLOCKLIST_RESOURCE, e);

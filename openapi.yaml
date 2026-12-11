@@ -16,6 +16,7 @@ tags:
   - name: Tracks
   - name: Users
   - name: ArtistRequests
+  - name: Picks
 
 paths:
 
@@ -670,6 +671,107 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /picks:
+    post:
+      tags: [Picks]
+      summary: 픽 올리기
+      description: >
+        커버는 셋 중 하나다 — coverPhotoId(내 사진) / coverTrackId(고른 곡의 앨범) / 둘 다 없음(첫 곡의 앨범을 따라감).
+        직전에 올린 픽과 내용이 똑같은 요청이 10분 안에 다시 오면 새로 만들지 않고 201로 답한다(응답을 못 받은 재시도).
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PickCreate'
+      responses:
+        '201':
+          description: 게시 성공 (본문 없음)
+        '400':
+          description: >
+            METHOD_ARGUMENT_NOT_VALID(커버 조합·곡 목록이 틀림), PICK_TITLE_BLOCKED(제목·소개 금칙어, message를 화면에 그대로 띄운다),
+            PICK_DESCRIPTION_INVALID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: TRACK_NOT_FOUND(없는 곡·두 번 온 곡) 또는 PICK_COVER_NOT_FOUND(내 사진이 아님)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: PICK_COVER_BLOCKED — 사진 검수에서 차단됨
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: PICK_COVER_UNAVAILABLE — 사진 검수 호출 실패. 그대로 재시도하면 된다
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /picks/{pickId}:
+    put:
+      tags: [Picks]
+      summary: 픽 수정
+      description: >
+        제목·한 줄 소개·커버·곡 순서를 통째로 바꾼다. 키가 없으면 null이고, null이면 지운다.
+        하나라도 막히면 아무것도 안 바뀐다. 🔥·재생 수·올린 시각은 그대로다.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: pickId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PickUpdate'
+      responses:
+        '204':
+          description: 수정 성공
+        '400':
+          description: >
+            METHOD_ARGUMENT_NOT_VALID(커버 조합·곡 목록이 틀림), PICK_TITLE_BLOCKED(제목·소개 금칙어, message를 화면에 그대로 띄운다),
+            PICK_DESCRIPTION_INVALID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: PICK_DOES_NOT_EXIST(내 픽이 아니거나 지워짐) 또는 PICK_COVER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: PICK_COVER_BLOCKED — 사진 검수에서 차단됨
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: PICK_COVER_UNAVAILABLE — 사진 검수 호출 실패. 그대로 재시도하면 된다
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 # ───────────────────────────────────────────
 # Components
 # ───────────────────────────────────────────
@@ -949,6 +1051,74 @@ components:
           type: integer
           format: int64
           nullable: true
+
+    PickCreate:
+      type: object
+      required: [trackIds]
+      properties:
+        title:
+          type: string
+          maxLength: 120
+          nullable: true
+        trackIds:
+          type: array
+          minItems: 1
+          maxItems: 30
+          description: 재생 순서
+          items:
+            type: integer
+            format: int64
+        description:
+          type: string
+          maxLength: 100
+          nullable: true
+          description: 한 줄 소개. 줄바꿈은 3개까지
+        coverPhotoId:
+          type: integer
+          format: int64
+          nullable: true
+          description: 「내 사진」 id. coverTrackId와 같이 보내면 400
+        coverTrackId:
+          type: integer
+          format: int64
+          nullable: true
+          description: 앨범을 커버로 쓸 곡. trackIds 안에 있어야 한다
+
+    PickUpdate:
+      type: object
+      required: [trackIds]
+      properties:
+        title:
+          type: string
+          maxLength: 120
+          nullable: true
+        trackIds:
+          type: array
+          minItems: 1
+          maxItems: 30
+          description: 바꿀 순서. 곡을 더하거나 뺄 수 없다(비활성이라 앱에 안 보이는 곡은 빠져도 맨 뒤에 남는다)
+          items:
+            type: integer
+            format: int64
+        description:
+          type: string
+          maxLength: 100
+          nullable: true
+          description: 한 줄 소개. 줄바꿈은 3개까지
+        coverPhotoId:
+          type: integer
+          format: int64
+          nullable: true
+          description: 「내 사진」 id. coverTrackId와 같이 보내면 400
+        coverTrackId:
+          type: integer
+          format: int64
+          nullable: true
+          description: 앨범을 커버로 쓸 곡. trackIds 안에 있어야 한다
+        keepCover:
+          type: boolean
+          default: false
+          description: true면 걸려 있는 커버를 그대로 둔다. 이때 coverPhotoId·coverTrackId는 보내지 않는다
 
     ErrorResponse:
       type: object

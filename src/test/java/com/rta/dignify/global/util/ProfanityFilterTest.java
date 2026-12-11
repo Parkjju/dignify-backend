@@ -20,7 +20,8 @@ class ProfanityFilterTest {
 
     @ParameterizedTest
     @DisplayName("금칙어의 부분 문자열일 뿐인 정상 단어는 통과한다 - Scunthorpe 문제 회귀 방지")
-    @ValueSource(strings = {"Classic Bass", "Analog Nights", "Grapefruit", "여름밤 드라이브"})
+    @ValueSource(strings = {"Classic Bass", "Analog Nights", "Grapefruit", "여름밤 드라이브",
+            "무지개", "2018년 여름", "보지 못한 노래", "미친 사랑의 노래", "Cigarettes After Sex", "Analog"})
     void allowsFalsePositiveProneWords(String text) {
         assertThat(ProfanityFilter.contains(text)).isFalse();
     }

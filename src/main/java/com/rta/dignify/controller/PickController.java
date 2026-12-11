@@ -88,6 +88,14 @@ public class PickController {
         return pickCoverService.myPhotos(userId);
     }
 
+    /// 제목·소개·커버·곡 순서 수정. 검수는 게시와 같은 이유로 트랜잭션 밖에서 먼저 한다.
+    @PutMapping("/{pickId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void update(@AuthenticationPrincipal Long userId, @PathVariable Long pickId, @RequestBody @Valid PickUpdate request) {
+        String coverUrl = pickCoverService.approvedCoverUrl(userId, request.coverPhotoId());
+        pickService.updatePick(userId, pickId, request, coverUrl);
+    }
+
     @DeleteMapping("/{pickId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deletePick(@AuthenticationPrincipal Long userId, @PathVariable Long pickId) {

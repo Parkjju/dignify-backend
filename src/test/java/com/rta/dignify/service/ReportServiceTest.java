@@ -111,8 +111,9 @@ public class ReportServiceTest {
 
     // MARK: helpers
 
+    /// 제목을 매번 다르게 — 같은 내용을 연달아 올리면 재시도로 보고 새로 안 만든다.
     private Long createPick() {
-        pickService.createPick(owner.getId(), new PickCreate(null, List.of(track.getId())));
+        pickService.createPick(owner.getId(), new PickCreate("신고 대상 " + pickRepository.count(), List.of(track.getId())));
         return pickRepository.findAll().stream().max(Comparator.comparing(Pick::getId)).orElseThrow().getId();
     }
 

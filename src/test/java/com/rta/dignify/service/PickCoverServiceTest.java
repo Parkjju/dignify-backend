@@ -60,7 +60,7 @@ class PickCoverServiceTest {
 
         when(gateway.isSafe(anyString())).thenReturn(true);
         String url = pickCoverService.approvedCoverUrl(me.getId(), photo.id());
-        pickService.createPick(me.getId(), new PickCreate(null, List.of(track.getId()), null, photo.id()), url);
+        pickService.createPick(me.getId(), new PickCreate(null, List.of(track.getId()), null, photo.id(), null), url);
         pickCoverService.approvedCoverUrl(me.getId(), photo.id());
         verify(gateway, times(1)).isSafe(anyString());
 
