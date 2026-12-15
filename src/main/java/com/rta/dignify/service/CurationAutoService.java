@@ -1,6 +1,10 @@
 package com.rta.dignify.service;
 
 import com.rta.dignify.domain.ScheduledPush;
+import com.rta.dignify.dto.feed.FeedItem;
+import com.rta.dignify.global.exception.BusinessException;
+import com.rta.dignify.global.exception.ErrorCode;
+import org.springframework.transaction.annotation.Transactional;
 import com.rta.dignify.domain.Track;
 import com.rta.dignify.repository.ScheduledPushRepository;
 import com.rta.dignify.repository.TrackRepository;
@@ -68,11 +72,44 @@ public class CurationAutoService {
         String seedName = tracks.get(seeds.get(0)).displayTrackName(Locale.KOREAN);
         ScheduledPush push = scheduledPushRepository.save(ScheduledPush.curation(
                 "이번 주 특집이 나왔어요",
-                "요즘 많이 듣는 「" + seedName + "」 같은 노래 " + picks.size() + "곡을 모았어요",
+                "요즘 많이 듣는 「" + seedName + "」 같은 노래를 모았어요",
                 "「" + seedName + "」 좋아한다면",
                 picks, nextSendAt()));
         log.info("[curation-auto] seeds={} picks={} sendAt={}", seeds, picks, push.getSendAt());
         return new Draft(push, picks.stream().map(tracks::get).toList(), null);
+    }
+
+    /// 어드민 큐레이션 탭이 불러오는 대기 중 초안. 없으면 빈 값.
+    @Transactional(readOnly = true)
+    public Optional<DraftView> pendingDraft() {
+        return scheduledPushRepository.findFirstByStatusAndTrackIdsIsNotNullOrderBySendAt(ScheduledPush.Status.PENDING)
+                .map(p -> new DraftView(p.getId(), p.getSendAt(), p.getSetTitle(), p.getTitle(), p.getBody(), items(p.getTrackIds())));
+    }
+
+    public record DraftView(Long id, Instant sendAt, String setTitle, String title, String body, List<FeedItem> tracks) {}
+
+    /// 초안 곡·문구를 고친다. 발송 5분 전부터는 막는다 — 발송 요청이 이미 읽어 간 뒤라 고쳐도 반영이 안 된다.
+    @Transactional
+    public DraftView reviseDraft(Long id, String setTitle, String title, String body, List<Long> trackIds) {
+        ScheduledPush p = scheduledPushRepository.findById(id).filter(x -> x.getStatus() == ScheduledPush.Status.PENDING && x.getTrackIds() != null)
+                .orElseThrow(() -> new BusinessException(ErrorCode.DATA_INTEGRITY_VIOLATION, "대기 중인 자동 큐레이션 초안이 아니다(이미 발송됐거나 취소됨)"));
+        if (p.getSendAt().minus(Duration.ofMinutes(5)).isBefore(clock.instant()))
+            throw new BusinessException(ErrorCode.DATA_INTEGRITY_VIOLATION, "발송 5분 전부터는 고칠 수 없다");
+        if (trackIds == null || trackIds.isEmpty() || isBlank(setTitle) || isBlank(title) || isBlank(body))
+            throw new BusinessException(ErrorCode.METHOD_ARGUMENT_NOT_VALID, "곡·세트 제목·푸시 제목·본문은 비울 수 없다");
+        if (trackRepository.findAllById(trackIds).size() != new HashSet<>(trackIds).size())
+            throw new BusinessException(ErrorCode.TRACK_NOT_FOUND);
+        p.reviseCuration(title.strip(), body.strip(), setTitle.strip(), trackIds.stream().distinct().toList());
+        return new DraftView(p.getId(), p.getSendAt(), p.getSetTitle(), p.getTitle(), p.getBody(), items(p.getTrackIds()));
+    }
+
+    private List<FeedItem> items(List<Long> ids) {
+        Map<Long, Track> tracks = trackRepository.findAllById(ids).stream().collect(Collectors.toMap(Track::getId, Function.identity()));
+        return ids.stream().map(tracks::get).filter(Objects::nonNull).map(t -> FeedItem.from(t, false)).toList();
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 
     /// 실유저(시드 계정·탈퇴 제외)가 since 이후 하입한 곡, 하입한 사람 수 순. 벡터 없는 곡은 기준 곡이 될 수 없다.

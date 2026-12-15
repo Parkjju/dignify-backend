@@ -11,6 +11,8 @@ import com.rta.dignify.dto.feed.FeedItem;
 import com.rta.dignify.dto.itunes.ItunesItem;
 import com.rta.dignify.global.security.InternalSecrets;
 import com.rta.dignify.service.AdminService;
+import com.rta.dignify.service.CurationAutoService;
+import org.springframework.http.ResponseEntity;
 import com.rta.dignify.service.SeedPickService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -29,6 +31,7 @@ public class AdminController {
     private final AdminService adminService;
     private final SeedPickService seedPickService;
     private final InternalSecrets internalSecrets;
+    private final CurationAutoService curationAutoService;
 
     @GetMapping("/curation")
     public List<FeedItem> getCurationSet(@RequestHeader("X-Cron-Secret") String secret) {
@@ -44,6 +47,23 @@ public class AdminController {
     }
 
     public record CurationSetUpdate(String title, List<Long> trackIds) {}
+
+    /// 대기 중인 자동 큐레이션 초안(목요일 크론이 만든 금요일 예약). 없으면 204.
+    @GetMapping("/curation/draft")
+    public ResponseEntity<CurationAutoService.DraftView> getCurationDraft(@RequestHeader("X-Cron-Secret") String secret) {
+        internalSecrets.verifyAdmin(secret);
+        return curationAutoService.pendingDraft().map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    public record CurationDraftUpdate(String setTitle, String title, String body, List<Long> trackIds) {}
+
+    /// 초안 곡·문구 고치기. 발송 시각은 그대로.
+    @PutMapping("/curation/draft/{id}")
+    public CurationAutoService.DraftView reviseCurationDraft(@RequestHeader("X-Cron-Secret") String secret, @PathVariable Long id,
+                                                            @RequestBody CurationDraftUpdate body) {
+        internalSecrets.verifyAdmin(secret);
+        return curationAutoService.reviseDraft(id, body.setTitle(), body.title(), body.body(), body.trackIds());
+    }
 
     /// 화면이 제목 칸을 채우는 용도. 같은 제목으로 다시 적용하면 직전 세트를 고친다(새 에디터 픽이 안 생긴다).
     @GetMapping("/curation/title")

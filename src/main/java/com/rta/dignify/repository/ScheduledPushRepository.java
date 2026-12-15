@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 public interface ScheduledPushRepository extends JpaRepository<ScheduledPush, Long> {
     /// 어드민 목록. 대기 중인 것 + 최근 처리분.
@@ -18,6 +19,8 @@ public interface ScheduledPushRepository extends JpaRepository<ScheduledPush, Lo
 
     /// 자동 큐레이션 초안이 이미 대기 중인지(크론 재실행 때 두 벌 안 만들게).
     boolean existsByStatusAndTrackIdsIsNotNull(Status status);
+
+    Optional<ScheduledPush> findFirstByStatusAndTrackIdsIsNotNullOrderBySendAt(Status status);
 
     /// from 상태일 때만 to로 바꾼다. 1이면 이 요청이 잡은 것 — 겹친 요청이 같은 예약을 두 번 보내지 않게,
     /// 어드민 [취소]와 발송이 엇갈려도 한쪽만 이기게 한다.

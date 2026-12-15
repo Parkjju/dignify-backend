@@ -90,6 +90,14 @@ public class ScheduledPush {
         return p;
     }
 
+    /// 어드민이 자동 큐레이션 초안을 고친다(대기 중일 때만 — 호출부가 확인).
+    public void reviseCuration(String title, String body, String setTitle, List<Long> trackIds) {
+        this.title = title;
+        this.body = body;
+        this.setTitle = setTitle;
+        this.trackIds = List.copyOf(trackIds);
+    }
+
     public void sent(int devices) {
         status = Status.SENT;
         sent = devices;

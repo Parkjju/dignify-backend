@@ -280,4 +280,27 @@ class RevisitPushTest {
 
         assertThat(curationAutoService.draft().push()).isNull();
     }
+
+    @Test
+    @DisplayName("자동 큐레이션 초안 — 불러오기·곡/문구 고치기, 없는 곡·발송 5분 전 수정은 막는다")
+    void curationDraftRevise() {
+        Track a = track(1, "A", Instant.now()), b = track(2, "B", Instant.now());
+        com.rta.dignify.domain.ScheduledPush p = em.persistAndFlush(com.rta.dignify.domain.ScheduledPush.curation(
+                "제목", "본문", "세트", List.of(a.getId()), Instant.now().plus(Duration.ofDays(1))));
+
+        CurationAutoService.DraftView v = curationAutoService.pendingDraft().orElseThrow();
+        assertThat(v.tracks()).extracting(com.rta.dignify.dto.feed.FeedItem::trackId).containsExactly(a.getId());
+
+        v = curationAutoService.reviseDraft(p.getId(), "새 세트", "새 제목", "새 본문", List.of(b.getId(), a.getId()));
+        assertThat(v.tracks()).extracting(com.rta.dignify.dto.feed.FeedItem::trackId).containsExactly(b.getId(), a.getId());
+        assertThat(v.setTitle()).isEqualTo("새 세트");
+
+        assertThatThrownBy(() -> curationAutoService.reviseDraft(p.getId(), "s", "t", "b", List.of(999_999L)))
+                .isInstanceOf(com.rta.dignify.global.exception.BusinessException.class);
+
+        com.rta.dignify.domain.ScheduledPush soon = em.persistAndFlush(com.rta.dignify.domain.ScheduledPush.curation(
+                "t", "b", "s", List.of(a.getId()), Instant.now().plus(Duration.ofMinutes(3))));
+        assertThatThrownBy(() -> curationAutoService.reviseDraft(soon.getId(), "s", "t", "b", List.of(a.getId())))
+                .isInstanceOf(com.rta.dignify.global.exception.BusinessException.class);
+    }
 }

@@ -125,11 +125,11 @@ public class CronController {
                 return ResponseEntity.ok(Map.of("skipped", d.skipped()));
             }
             String list = d.tracks().stream()
-                    .map(t -> "· " + t.displayArtistName(Locale.KOREAN) + " — " + t.displayTrackName(Locale.KOREAN))
+                    .map(t -> "· " + t.displayArtistName(Locale.KOREAN) + " — [" + t.displayTrackName(Locale.KOREAN) + "](<" + t.displayTrackViewUrl(Locale.KOREAN) + ">)")
                     .collect(Collectors.joining("\n"));
             discordNotifier.notify("🎛 이번 주 특집 초안 「" + d.push().getSetTitle() + "」 — "
                     + DateTimeFormatter.ofPattern("M/d(E) HH:mm", Locale.KOREAN).format(d.push().getSendAt().atZone(CurationAutoService.KST))
-                    + " 자동 발송\n" + list + "\n막으려면 어드민 푸시 탭 예약 [취소]");
+                    + " 자동 발송\n" + list + "\n고치기: 어드민 큐레이션 탭 [자동 초안 불러오기] · 막기: 푸시 탭 예약 [취소]");
             return ResponseEntity.ok(Map.of("scheduledPushId", d.push().getId(), "trackIds", d.push().getTrackIds()));
         } catch (RuntimeException e) {
             discordNotifier.notify(CronReport.failed("자동 큐레이션", "draft", e));
