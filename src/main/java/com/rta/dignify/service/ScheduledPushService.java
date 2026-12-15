@@ -25,6 +25,7 @@ public class ScheduledPushService {
     private final ScheduledPushRepository repository;
     private final PushService pushService;
     private final DiscordNotifier discordNotifier;
+    private final AdminService adminService;
 
     public ScheduledPush create(PushBroadcast b, Instant sendAt) {
         if (sendAt == null || !sendAt.isAfter(Instant.now()))
@@ -48,6 +49,8 @@ public class ScheduledPushService {
         for (ScheduledPush p : repository.findByStatusAndSendAtLessThanEqualOrderBySendAt(Status.PENDING, Instant.now())) {
             if (repository.transition(p.getId(), Status.PENDING, Status.SENDING) == 0) continue; // 취소됐거나 다른 요청이 잡았다
             try {
+                // 자동 큐레이션: 세트를 먼저 바꾼다. 곡이 내려가 실패하면 푸시도 안 나간다(빈 세트로 보내지 않게).
+                if (p.getTrackIds() != null) adminService.replaceCurationSet(p.getSetTitle(), p.getTrackIds());
                 int sent = pushService.broadcast(p.getTitle(), p.getBody(), p.getType(), p.isForce(), p.getUserId(), p.getMinBuild());
                 p.sent(sent);
                 discordNotifier.notify("⏰ 예약 푸시 발송: " + p.getTitle() + " — " + sent + "대");

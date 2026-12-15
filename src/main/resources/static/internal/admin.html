@@ -656,7 +656,7 @@ function loadScheduled() {
     $('#scheduled').innerHTML = `<table><tr><th>예약 시각(한국)</th><th>문구</th><th>대상</th><th>상태</th></tr>
       ${list.map(p => {
         const cond = [p.userId != null ? `uid ${p.userId}` : '전체', p.minBuild != null ? `빌드≥${p.minBuild}` : '',
-                      p.type === 'curation' ? '큐레이션' : '', p.force ? 'FORCE' : ''].filter(Boolean).join(' · ');
+                      p.type === 'curation' ? '큐레이션' : '', p.trackIds ? `자동 세트 「${esc(p.setTitle)}」 ${p.trackIds.length}곡` : '', p.force ? 'FORCE' : ''].filter(Boolean).join(' · ');
         const st = SCHEDULE_STATUS[p.status] + (p.status === 'SENT' ? ` ${p.sent}대` : '')
           + (p.status === 'FAILED' ? `<br><span class="muted">${esc(p.error)}</span>` : '')
           + (p.status === 'PENDING' ? ` <button onclick="cancelScheduled(${p.id})">취소</button>` : '');

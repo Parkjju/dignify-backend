@@ -1,5 +1,9 @@
 package com.rta.dignify.domain;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import java.util.List;
+
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -51,6 +55,14 @@ public class ScheduledPush {
     @Column(length = 500)
     private String error;
 
+    /// 자동 큐레이션 초안(`CurationAutoService`)이면 발송 직전에 이 곡들로 세트를 바꾼다. 손으로 만든 예약은 null.
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "track_ids")
+    private List<Long> trackIds;
+
+    @Column(name = "set_title", length = 120)
+    private String setTitle;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -68,6 +80,13 @@ public class ScheduledPush {
         p.sendAt = sendAt;
         p.status = Status.PENDING;
         p.createdAt = Instant.now();
+        return p;
+    }
+
+    public static ScheduledPush curation(String title, String body, String setTitle, List<Long> trackIds, Instant sendAt) {
+        ScheduledPush p = of(title, body, "curation", false, null, null, sendAt);
+        p.setTitle = setTitle;
+        p.trackIds = List.copyOf(trackIds);
         return p;
     }
 

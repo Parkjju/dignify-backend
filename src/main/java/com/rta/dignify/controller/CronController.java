@@ -14,6 +14,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
+import com.rta.dignify.service.CurationAutoService;
 import java.time.Instant;
 
 /// 두 종류가 섞여 있다. collect/enrich-ko는 몇 시간 도는 배치라 로컬 스크립트만 부르고(크론 시크릿),
@@ -27,6 +32,7 @@ public class CronController {
     private final InternalSecrets internalSecrets;
     private final NewReleaseService newReleaseService;
     private final WeeklyPickService weeklyPickService;
+    private final CurationAutoService curationAutoService;
     // ponytail: 결과만 팀 채널에. 요청 타임아웃(300s)으로 끊기면 아무것도 안 온다 — 그땐 Scheduler 실패 로그.
     private final DiscordNotifier discordNotifier;
 
@@ -103,6 +109,30 @@ public class CronController {
             return ResponseEntity.ok(r);
         } catch (RuntimeException e) {
             discordNotifier.notify(CronReport.failed("주간 추천", slot, e));
+            throw e;
+        }
+    }
+
+    /// 주간 큐레이션 초안. Cloud Scheduler `dignify-curation-draft`가 목요일 한국 18:05에 부른다.
+    /// 금요일 18:05 예약 푸시로 걸고, 곡 목록을 디스코드로 미리 보낸다(막으려면 어드민 푸시 탭 [취소]).
+    @PostMapping("/internal/cron/curation-draft")
+    public ResponseEntity<Map<String, Object>> curationDraft(@RequestHeader("X-Cron-Secret") String requestSecret) {
+        internalSecrets.verifyCron(requestSecret);
+        try {
+            CurationAutoService.Draft d = curationAutoService.draft();
+            if (d.push() == null) {
+                discordNotifier.notify("🎛 자동 큐레이션 건너뜀: " + d.skipped());
+                return ResponseEntity.ok(Map.of("skipped", d.skipped()));
+            }
+            String list = d.tracks().stream()
+                    .map(t -> "· " + t.displayArtistName(Locale.KOREAN) + " — " + t.displayTrackName(Locale.KOREAN))
+                    .collect(Collectors.joining("\n"));
+            discordNotifier.notify("🎛 이번 주 특집 초안 「" + d.push().getSetTitle() + "」 — "
+                    + DateTimeFormatter.ofPattern("M/d(E) HH:mm", Locale.KOREAN).format(d.push().getSendAt().atZone(CurationAutoService.KST))
+                    + " 자동 발송\n" + list + "\n막으려면 어드민 푸시 탭 예약 [취소]");
+            return ResponseEntity.ok(Map.of("scheduledPushId", d.push().getId(), "trackIds", d.push().getTrackIds()));
+        } catch (RuntimeException e) {
+            discordNotifier.notify(CronReport.failed("자동 큐레이션", "draft", e));
             throw e;
         }
     }

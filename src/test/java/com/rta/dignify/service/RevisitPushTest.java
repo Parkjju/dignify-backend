@@ -34,12 +34,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// 누구에게 무엇을 보낼지 정하는 쪽만 본다.
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaAuditingConfig.class, ClockConfig.class, MoodRecommender.class, NewReleaseService.class, WeeklyPickService.class,
+@Import({JpaAuditingConfig.class, ClockConfig.class, MoodRecommender.class, NewReleaseService.class, WeeklyPickService.class, CurationAutoService.class,
         UserService.class, ITunesAPIClient.class, CronBatchService.class, TrackSaveService.class, KoEnrichmentBatchService.class})
 class RevisitPushTest {
     @Autowired TestEntityManager em;
     @Autowired NewReleaseService newReleaseService;
     @Autowired WeeklyPickService weeklyPickService;
+    @Autowired CurationAutoService curationAutoService;
     @Autowired MoodRecommender moodRecommender;
     @Autowired UserService userService;
     @Autowired UserDeviceTokenRepository tokenRepository;
@@ -247,5 +248,36 @@ class RevisitPushTest {
         assertThat(profile.adPushNightConsent()).isNull();
         assertThat(profile.adPushNightConsentAt()).isNull();
         assertThat(AdminService.adConsentLabel(user)).isEqualTo("미응답");
+    }
+
+    @Test
+    @DisplayName("자동 큐레이션 — 실유저 인기곡이 맨 앞, 시드 계정 하입·최근 세트 곡은 빠지고 아티스트당 2곡, 금 18:05 예약, 재실행은 건너뜀")
+    void curationDraft() {
+        Track popular = track(1, "P", Instant.now());
+        vector(popular, 0.0);
+        Track seedOnly = track(2, "S", Instant.now());          // 시드 계정만 하입 — 기준 곡이 되면 안 된다
+        vector(seedOnly, 1.5);
+        Track usedLastWeek = track(3, "U", Instant.now());      // 가장 가깝지만 최근 세트에 있었다(0.95 이상은 같은 녹음으로 빠지므로 그 밖)
+        vector(usedLastWeek, 0.33);
+        List<Track> near = IntStream.range(0, 12).mapToObj(i -> track(10 + i / 3, "N" + i, Instant.now())).toList(); // 아티스트당 3곡
+        for (int i = 0; i < near.size(); i++) vector(near.get(i), 0.35 + i * 0.03);
+        em.persistAndFlush(UserHypeTrack.create(user, popular));
+        em.persistAndFlush(UserHypeTrack.create(em.persistAndFlush(User.create("b@test.com", "b")), popular));
+        for (int i = 0; i < 3; i++)
+            em.persistAndFlush(UserHypeTrack.create(em.persistAndFlush(User.create("seed" + i + "@dignify.local", "seed" + i)), seedOnly));
+        em.persistAndFlush(CurationSet.create("지난주", List.of(usedLastWeek.getId()), Instant.now().minus(Duration.ofDays(7))));
+
+        CurationAutoService.Draft d = curationAutoService.draft();
+
+        List<Long> ids = d.push().getTrackIds();
+        assertThat(ids.get(0)).isEqualTo(popular.getId());
+        assertThat(ids).doesNotContain(usedLastWeek.getId(), seedOnly.getId()).hasSize(CurationAutoService.SIZE);
+        assertThat(ids).filteredOn(id -> near.subList(0, 3).stream().anyMatch(t -> t.getId().equals(id))).hasSize(2);
+        assertThat(d.push().getType()).isEqualTo("curation");
+        java.time.ZonedDateTime at = d.push().getSendAt().atZone(CurationAutoService.KST);
+        assertThat(at.getDayOfWeek()).isEqualTo(java.time.DayOfWeek.FRIDAY);
+        assertThat(at.toLocalTime()).isEqualTo(java.time.LocalTime.of(18, 5));
+
+        assertThat(curationAutoService.draft().push()).isNull();
     }
 }
