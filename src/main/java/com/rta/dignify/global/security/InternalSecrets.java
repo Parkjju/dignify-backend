@@ -18,10 +18,13 @@ import org.springframework.stereotype.Component;
 public class InternalSecrets {
     private final String cronSecret;
     private final String adminSecret;
+    private final String testerSecret;
 
-    public InternalSecrets(@Value("${cron.secret}") String cronSecret, @Value("${admin.secret}") String adminSecret) {
+    public InternalSecrets(@Value("${cron.secret}") String cronSecret, @Value("${admin.secret}") String adminSecret,
+                           @Value("${tester.secret:}") String testerSecret) {
         this.cronSecret = cronSecret;
         this.adminSecret = adminSecret;
+        this.testerSecret = testerSecret;
         if (cronSecret.equals(adminSecret)) {
             log.warn("ADMIN_SECRET이 없어 CRON_SECRET을 그대로 쓴다 — 어드민 화면 시크릿이 새면 수집 배치까지 열린다.");
         }
@@ -29,6 +32,14 @@ public class InternalSecrets {
 
     public void verifyAdmin(String secret) {
         verify(adminSecret, secret);
+    }
+
+    /// 테스트 계정 화면 전용. 테스터 키(tester.secret)나 어드민 키로 열린다. 어드민이면 true.
+    /// 테스터 키는 다른 /internal 경로를 못 연다 — 거기는 verifyAdmin이라서.
+    public boolean verifyTester(String secret) {
+        if (adminSecret.equals(secret)) return true;
+        if (!testerSecret.isBlank() && testerSecret.equals(secret)) return false;
+        throw new BusinessException(ErrorCode.CRON_SECRET_INVALID);
     }
 
     public void verifyCron(String secret) {

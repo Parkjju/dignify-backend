@@ -68,6 +68,7 @@
     <button data-tab="pushlog">발송 이력</button>
     <button data-tab="seed">픽 시딩</button>
     <button data-tab="stats">현황</button>
+    <button data-tab="tester">테스트 계정</button>
   </nav>
   <span class="sp"></span>
   <button onclick="logout()">로그아웃</button>
@@ -261,6 +262,23 @@
       </div>
     </div>
   </section>
+  <!-- 테스트 계정 -->
+  <section id="tester">
+    <div class="cols">
+      <div class="col" style="flex:0 1 320px">
+        <div id="taAdmin" style="display:none">
+          <h2>테스트 계정 지정 (어드민만)</h2>
+          <div class="row"><input id="taQ" placeholder="닉네임 · 유저 id · 이메일" onkeydown="if(event.key==='Enter')taSearch()"><button onclick="taSearch()">찾기</button></div>
+          <div id="taFound"></div>
+        </div>
+        <h2 style="margin-top:14px">테스트 계정</h2>
+        <div id="taAccounts"></div>
+        <p class="muted">체크 = 켜짐(앱에 보임). 끄면 서버 보관소로 옮겨져 앱에서 없는 것처럼 보이고, 다시 켜면 그대로 돌아온다.
+          영구 삭제는 없다. 바꾼 뒤엔 앱을 완전히 껐다 켤 것.</p>
+      </div>
+      <div class="col"><div id="taData"></div></div>
+    </div>
+  </section>
 </main>
 
 <audio id="player"></audio>
@@ -276,7 +294,7 @@ function secret() {
   return s;
 }
 function setSecret() {
-  const s = prompt('ADMIN_SECRET');
+  const s = prompt('시크릿 (어드민 키 또는 테스터 키)');
   if (s) localStorage.cronSecret = s.trim();
   return localStorage.cronSecret;
 }
@@ -1025,15 +1043,79 @@ async function backfillArtistId() {
   $('#aidStop').style.display = 'none';
 }
 
+/* ---------- 테스트 계정 ---------- */
+const TA_KINDS = { hype: '좋아요', listen: '청취 기록', pick: '내가 만든 픽', reaction: '내가 누른 🔥', genre: '장르',
+                   onboarding: '온보딩', ad_consent: '광고성 알림 동의', nickname: '닉네임', feed_state: '피드 위치' };
+let taUser = null, taItems = {};
+
+async function loadTester() {
+  const r = await api('GET', '/internal/test-accounts');
+  $('#taAdmin').style.display = r.admin ? '' : 'none';
+  $('#taAccounts').innerHTML = r.accounts.length ? r.accounts.map(a => `<div class="item"><div class="t">
+      <b>${esc(a.nickname)}</b><span>uid ${a.userId} · ${esc(a.email)}</span></div>
+      <button onclick="run(() => taOpen(${a.userId}))">${a.userId === taUser ? '보는 중' : '열기'}</button></div>`).join('')
+    : '<p class="muted">테스트 계정이 없다. 어드민이 먼저 지정해야 한다.</p>';
+  return r;
+}
+async function taSearch() {
+  const q = $('#taQ').value.trim();
+  if (!q) return;
+  const rows = await api('GET', '/internal/test-accounts/search?q=' + encodeURIComponent(q)).catch(e => (toast('실패: ' + e.message), []));
+  $('#taFound').innerHTML = rows.map(u => `<div class="item"><div class="t"><b>${esc(u.nickname)}</b><span>uid ${u.userId} · ${esc(u.email)}</span></div>
+      <button onclick="run(() => taMark(${u.userId}, ${!u.testAccount}))">${u.testAccount ? '해제' : '테스트 계정으로'}</button></div>`).join('')
+    || '<p class="muted">없다</p>';
+}
+async function taMark(userId, on) {
+  await api('PUT', `/internal/test-accounts/${userId}?on=${on}`);
+  toast(on ? `uid ${userId}을 테스트 계정으로 지정` : `uid ${userId} 해제`);
+  taSearch();
+  loadTester();
+}
+async function taOpen(userId) {
+  taUser = userId;
+  taItems = await api('GET', `/internal/test-accounts/${userId}/data`);
+  loadTester();
+  $('#taData').innerHTML = Object.entries(taItems).map(([kind, items]) => {
+    const field = items.length === 1 && items[0].id == null;
+    const all = items.length && items.every(i => i.on);
+    const head = `<label><input type="checkbox" style="width:auto" ${all ? 'checked' : ''} ${items.length ? '' : 'disabled'}
+        onchange="run(() => taToggle('${kind}', null, this.checked))"> <b>${TA_KINDS[kind]}</b>
+        ${field ? '' : `<span class="muted">켜짐 ${items.filter(i => i.on).length} / ${items.length}</span>`}</label>`;
+    const rows = field ? `<div class="muted" style="padding-left:24px">${esc(items[0].label)}</div>`
+      : `<div class="list" style="max-height:220px;padding-left:18px">${items.map(i => `<label style="display:block">
+          <input type="checkbox" style="width:auto" ${i.on ? 'checked' : ''} onchange="run(() => taToggle('${kind}', ${i.id}, this.checked))">
+          <span style="${i.on ? '' : 'opacity:.5'}">${esc(i.label)}</span></label>`).join('')}</div>`;
+    return `<div style="margin-bottom:14px">${head}${rows}</div>`;
+  }).join('');
+}
+// id가 null이면 그 항목 전체 — 상태가 다른 줄만 보낸다.
+async function taToggle(kind, id, on) {
+  const ids = id != null ? [id] : taItems[kind].filter(i => i.on !== on).map(i => i.id);
+  try {
+    if (ids.length) {
+      const r = await api('POST', `/internal/test-accounts/${taUser}/data`, { kind, ids: ids[0] == null ? null : ids, on });
+      toast(`${TA_KINDS[kind]} ${r.changed}개 ${on ? '켰다' : '껐다'}` + (r.skipped ? ` · ${r.skipped}개 건너뜀(이미 같은 것이 있거나 대상 아님)` : ''));
+    }
+  } finally {
+    await taOpen(taUser);
+  }
+}
+
 /* ---------- 탭 ---------- */
 const loaders = { curation: loadSet, artist: loadRequests, push: () => { loadUsers(); loadScheduled(); }, pushlog: loadPushLogs, seed: loadSeed,
-                  stats: () => { loadGenreStats(); loadKoPending(); loadArtistIdPending(); } };
+                  stats: () => { loadGenreStats(); loadKoPending(); loadArtistIdPending(); }, tester: () => run(loadTester) };
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === b.dataset.tab));
   loaders[b.dataset.tab]();
 });
-loadSet();
+// 테스터 키면 「테스트 계정」 탭만 보인다 — 다른 탭 API는 어드민 키라서 어차피 401이다.
+run(async () => {
+  const r = await loadTester();
+  if (r.admin) { loadSet(); return; }
+  document.querySelectorAll('nav button').forEach(b => b.style.display = b.dataset.tab === 'tester' ? '' : 'none');
+  $('[data-tab="tester"]').click();
+});
 </script>
 </body>
 </html>

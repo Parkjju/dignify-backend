@@ -30,6 +30,7 @@ public class AuthService {
     private final UserAuthRepository userAuthRepository;
     private final UserRepository userRepository;
     private final UserTokenRepository userTokenRepository;
+    private final TestAccountService testAccountService;
 
     private final JwtProvider jwtProvider;
     private final AppleAuthClient appleAuthClient;
@@ -210,6 +211,7 @@ public class AuthService {
 
         // 토큰정보 삭제 후 유저 SOFT DELETE
         user.deleteUser();
+        testAccountService.purge(user.getId());
     }
 
     private User saveNewUserAndAuth(String email, String provider, String providerUserId) {

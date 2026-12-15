@@ -64,6 +64,11 @@ public class User extends BaseTimeEntity {
     @Column(name = "feed_state")
     private FeedState feedState;
 
+    /// 테스트 계정 표시. 어드민 「테스트 계정」 탭의 데이터 끄기·켜기는 이 표시가 켜진 계정에만 된다(TestAccountService).
+    @ColumnDefault("false")
+    @Column(name = "is_test_account", nullable = false)
+    private Boolean isTestAccount = false;
+
     private User(String email, String nickname) {
         this.email = email;
         this.nickname = nickname;

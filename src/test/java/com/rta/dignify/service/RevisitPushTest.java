@@ -2,6 +2,8 @@ package com.rta.dignify.service;
 
 import com.rta.dignify.client.itunes.ITunesAPIClient;
 import com.rta.dignify.domain.*;
+import com.rta.dignify.global.exception.BusinessException;
+import com.rta.dignify.global.exception.ErrorCode;
 import com.rta.dignify.global.config.ClockConfig;
 import com.rta.dignify.global.config.JpaAuditingConfig;
 import com.rta.dignify.repository.PushLogRepository;
@@ -34,13 +36,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /// 누구에게 무엇을 보낼지 정하는 쪽만 본다.
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({JpaAuditingConfig.class, ClockConfig.class, MoodRecommender.class, NewReleaseService.class, WeeklyPickService.class, CurationAutoService.class,
+@Import({JpaAuditingConfig.class, ClockConfig.class, MoodRecommender.class, NewReleaseService.class, WeeklyPickService.class, CurationAutoService.class, TestAccountService.class,
         UserService.class, ITunesAPIClient.class, CronBatchService.class, TrackSaveService.class, KoEnrichmentBatchService.class})
 class RevisitPushTest {
     @Autowired TestEntityManager em;
     @Autowired NewReleaseService newReleaseService;
     @Autowired WeeklyPickService weeklyPickService;
     @Autowired CurationAutoService curationAutoService;
+    @Autowired TestAccountService testAccountService;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired MoodRecommender moodRecommender;
     @Autowired UserService userService;
     @Autowired UserDeviceTokenRepository tokenRepository;
@@ -302,5 +306,82 @@ class RevisitPushTest {
                 "t", "b", "s", List.of(a.getId()), Instant.now().plus(Duration.ofMinutes(3))));
         assertThatThrownBy(() -> curationAutoService.reviseDraft(soon.getId(), "s", "t", "b", List.of(a.getId())))
                 .isInstanceOf(com.rta.dignify.global.exception.BusinessException.class);
+    }
+
+    private long n(String sql, Object... args) {
+        return jdbc.queryForObject(sql, Long.class, args);
+    }
+
+    @Test
+    @DisplayName("테스트 계정 — 끄면 원래 테이블에서 빠지고 켜면 같은 행이 돌아온다, 테스트 계정이 아니면 거부")
+    void testAccountToggle() {
+        User other = em.persistAndFlush(User.create("o@test.com", "other"));
+        Track t1 = track(1, "A", Instant.now()), t2 = track(2, "B", Instant.now());
+        long h1 = em.persistAndFlush(UserHypeTrack.create(user, t1)).getId();
+        long h2 = em.persistAndFlush(UserHypeTrack.create(user, t2)).getId();
+        long otherHype = em.persistAndFlush(UserHypeTrack.create(other, t1)).getId();
+        Pick mine = em.persistAndFlush(Pick.create(user, "my pick", false));
+        em.persistAndFlush(PickTrack.create(mine, t1, 0));
+        em.persistAndFlush(PickReaction.create(mine, other, "🔥"));
+        em.persistAndFlush(Report.create(mine, other, ReportReason.OTHER, null));
+        em.clear();
+        long uid = user.getId();
+
+        // 테스트 계정 표시 전: 조회·조작 모두 거부
+        assertThatThrownBy(() -> testAccountService.data(uid))
+                .isInstanceOf(BusinessException.class).extracting("errorCode").isEqualTo(ErrorCode.NOT_TEST_ACCOUNT);
+        assertThatThrownBy(() -> testAccountService.toggle(other.getId(), "hype", List.of(otherHype), false, "t"))
+                .extracting("errorCode").isEqualTo(ErrorCode.NOT_TEST_ACCOUNT);
+        testAccountService.mark(uid, true, "t");
+
+        // 남의 행 id는 못 건드린다
+        assertThat(testAccountService.toggle(uid, "hype", List.of(otherHype), false, "t").changed()).isZero();
+
+        // 좋아요 전체 끄기 → 0개, 피드 위치 초기화
+        jdbc.update("UPDATE users SET feed_state = '{}'::jsonb WHERE user_id = ?", uid);
+        assertThat(testAccountService.toggle(uid, "hype", List.of(h1, h2), false, "t").changed()).isEqualTo(2);
+        assertThat(n("SELECT count(*) FROM users_hype_tracks WHERE user_id = ?", uid)).isZero();
+        assertThat(n("SELECT count(*) FROM users WHERE user_id = ? AND feed_state IS NULL", uid)).isEqualTo(1);
+        assertThat(testAccountService.data(uid).get("hype")).extracting(TestAccountService.Item::on).containsExactly(false, false);
+
+        // 끈 사이에 다시 좋아요 → 켤 때 그 곡은 건너뛴다
+        jdbc.update("INSERT INTO users_hype_tracks (user_id, track_id, is_seed, created_at, updated_at) VALUES (?, ?, false, now(), now())", uid, t1.getId());
+        TestAccountService.Result on = testAccountService.toggle(uid, "hype", List.of(h1, h2), true, "t");
+        assertThat(on.changed()).isEqualTo(1);
+        assertThat(on.skipped()).isEqualTo(1);
+        assertThat(n("SELECT count(*) FROM users_hype_tracks WHERE user_id = ?", uid)).isEqualTo(2);
+        assertThat(n("SELECT count(*) FROM test_archive WHERE user_id = ?", uid)).isZero();
+
+        // 픽 끄기 → 딸린 곡·남의 🔥·신고까지 빠진다(CASCADE로 사라지지 않고 보관), 켜면 다 돌아온다
+        testAccountService.toggle(uid, "pick", List.of(mine.getId()), false, "t");
+        assertThat(n("SELECT count(*) FROM picks WHERE pick_id = ?", mine.getId())).isZero();
+        assertThat(n("SELECT count(*) FROM pick_reactions WHERE pick_id = ?", mine.getId())).isZero();
+        assertThat(testAccountService.data(uid).get("pick").getFirst().label()).isEqualTo("my pick · 1곡 · 🔥1");
+        // 보관 중이면 테스트 계정 해제 불가
+        assertThatThrownBy(() -> testAccountService.mark(uid, false, "t"))
+                .extracting("errorCode").isEqualTo(ErrorCode.TEST_ARCHIVE_NOT_EMPTY);
+        testAccountService.toggle(uid, "pick", List.of(mine.getId()), true, "t");
+        assertThat(n("SELECT count(*) FROM pick_tracks WHERE pick_id = ?", mine.getId())).isEqualTo(1);
+        assertThat(n("SELECT count(*) FROM pick_reactions WHERE pick_id = ?", mine.getId())).isEqualTo(1);
+        assertThat(n("SELECT count(*) FROM reports WHERE pick_id = ?", mine.getId())).isEqualTo(1);
+
+        // 온보딩 끄기 → false, 앱에서 다시 마치면 켜진 상태로 보인다
+        jdbc.update("UPDATE users SET is_onboarding_complete = true WHERE user_id = ?", uid);
+        testAccountService.toggle(uid, "onboarding", null, false, "t");
+        assertThat(n("SELECT count(*) FROM users WHERE user_id = ? AND NOT is_onboarding_complete", uid)).isEqualTo(1);
+        assertThat(testAccountService.data(uid).get("onboarding").getFirst().on()).isFalse();
+        jdbc.update("UPDATE users SET is_onboarding_complete = true WHERE user_id = ?", uid);
+        assertThat(testAccountService.data(uid).get("onboarding").getFirst().on()).isTrue();
+
+        // 닉네임 끄기 → 자동 닉네임, 켜기 → 원래 이름
+        testAccountService.toggle(uid, "nickname", null, false, "t");
+        assertThat(jdbc.queryForObject("SELECT nickname FROM users WHERE user_id = ?", String.class, uid)).startsWith("digger_");
+        testAccountService.toggle(uid, "nickname", null, true, "t");
+        assertThat(jdbc.queryForObject("SELECT nickname FROM users WHERE user_id = ?", String.class, uid)).isEqualTo("digger");
+
+        // 탈퇴 정리
+        testAccountService.toggle(uid, "hype", List.of(h2), false, "t");
+        testAccountService.purge(uid);
+        assertThat(n("SELECT count(*) FROM test_archive WHERE user_id = ?", uid)).isZero();
     }
 }
