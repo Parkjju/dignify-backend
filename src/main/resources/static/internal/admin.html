@@ -656,7 +656,9 @@ function stats(rows) {
   const s = { count: rows.length, candidates: sum(l => l.candidates), skipped: sum(l => l.skippedBuild + l.skippedQuiet),
     attempted: sum(l => l.attempted), accIos: sum(l => l.acceptedIos), accAnd: sum(l => l.acceptedAndroid),
     opened: sum(l => l.opened), opIos: sum(l => l.openedIos), opAnd: sum(l => l.openedAndroid),
-    failed: sum(l => l.failed), optedOut: sum(l => l.optedOut), last: rows.reduce((a, l) => l.sentAt > a ? l.sentAt : a, '') };
+    failed: sum(l => l.failed), optedOut: sum(l => l.optedOut), last: rows.reduce((a, l) => l.sentAt > a ? l.sentAt : a, ''),
+    skippedBuild: sum(l => l.skippedBuild), skippedQuiet: sum(l => l.skippedQuiet), reasons: {} };
+  rows.forEach(l => Object.entries(l.failureReasons || {}).forEach(([k, n]) => s.reasons[k] = (s.reasons[k] || 0) + n));
   s.accepted = s.accIos + s.accAnd;
   const r = (n, d) => d ? n / d : null;
   Object.assign(s, { openRate: r(s.opened, s.accepted), optOutRate: r(s.optedOut, s.accepted), failRate: r(s.failed, s.attempted), skipRate: r(s.skipped, s.candidates) });
@@ -696,7 +698,7 @@ function renderPushLogs() {
         const pending = l.attempted - accepted - l.failed;
         const cond = [l.targetUserId != null ? `uid ${l.targetUserId}` : '전체',
                       l.minBuild != null ? `빌드≥${l.minBuild}` : '', l.force ? 'FORCE' : ''].filter(Boolean).join(' · ');
-        const reasons = Object.entries(l.failureReasons || {}).map(([k, n]) => `${esc(k)} ${n}`).join(', ');
+        const reasons = reasonList(l.failureReasons || {});
         const sample = (l.failureSample || []).map(f => `token ${f.tokenId} · uid ${f.userId} · ${f.platform} · ${esc(f.reason)}`).join('<br>');
         const took = l.completedAt ? ((new Date(l.completedAt) - new Date(l.sentAt)) / 1000).toFixed(1) + '초' : '-';
         const rate = l.attempted ? Math.round(accepted / l.attempted * 100) + '%' : '-';
@@ -714,6 +716,23 @@ function renderPushLogs() {
   }
 }
 
+// 실패 사유 코드(「OS:코드」)의 뜻. 모르는 코드는 원문만 보인다.
+const FAIL_REASON = {
+  Unregistered: '앱이 지워졌다 — 토큰 삭제됨', BadDeviceToken: '토큰이 이 환경(운영/개발)과 안 맞는다',
+  DeviceTokenNotForTopic: '번들 ID가 안 맞는 토큰', ExpiredToken: '만료된 토큰', TooManyRequests: '같은 기기에 너무 자주 보냄',
+  PayloadTooLarge: '알림 내용이 너무 큼', InternalServerError: 'APNs 쪽 오류(재시도 대상)', ServiceUnavailable: 'APNs 일시 장애',
+  UNREGISTERED: '앱이 지워졌거나 토큰이 만료됨 — 토큰 삭제됨', INVALID_ARGUMENT: '토큰 형식이나 내용이 잘못됨',
+  SENDER_ID_MISMATCH: '다른 Firebase 프로젝트의 토큰', QUOTA_EXCEEDED: 'FCM 발송 한도 초과', UNAVAILABLE: 'FCM 일시 장애',
+  INTERNAL: 'FCM 쪽 오류', THIRD_PARTY_AUTH_ERROR: 'APNs 인증 키 문제(FCM 경유)', FCM_DISABLED: '서버에 FCM 설정이 꺼져 있었다',
+  unknown: '거절 사유 없음',
+};
+function reasonList(reasons) {
+  return Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, n]) => {
+    const code = k.split(':').pop();
+    return `${esc(k)} <b>${n}</b>${FAIL_REASON[code] ? ` — ${FAIL_REASON[code]}` : code.endsWith('Exception') ? ' — 연결 끊김·시간 초과 등 서버 쪽 예외' : ''}`;
+  }).join('<br>');
+}
+
 function renderGroups(logs, group, sort) {
   const by = {};
   logs.forEach(l => (by[GROUP_KEY[group](l)] ??= []).push(l));
@@ -722,13 +741,24 @@ function renderGroups(logs, group, sort) {
   list = sortRows(list, sort);
   const pct = v => v == null ? '-' : (v * 100).toFixed(1) + '%';
   const label = k => group === 'kind' ? (KIND[k] || k) : group === 'weekday' ? k.split('|')[1] : k;
-  $('#pushLogs').innerHTML = `<table><tr><th>그룹</th><th>발송 수</th><th>시도</th><th>수락 (iOS/AOS)</th><th>열람 (iOS/AOS)</th>
-      <th>열람률 (iOS/AOS)</th><th>수신거부</th><th>실패율</th><th>제외율</th><th>마지막 발송</th></tr>
+  const th = (name, help) => `<th class="help" title="${esc(help)}">${name}</th>`;
+  $('#pushLogs').innerHTML = `<table><tr><th>그룹</th>
+      ${th('발송 수', '이 그룹에 든 발송 횟수(이력 행 수)입니다. 공지 1번, 주간 추천 1회차가 각각 1입니다.')}
+      ${th('시도', '그 발송들에서 APNs·FCM에 실제로 보내 달라고 요청한 기기 수의 합입니다. 발송 1번에 기기 30대면 30입니다.')}
+      ${th('수락 (iOS/AOS)', 'APNs·FCM이 받아 간 수입니다. 기기에 떴는지는 서버가 모릅니다.')}
+      ${th('열람 (iOS/AOS)', '알림을 눌러 앱을 연 수입니다(열람 기능이 있는 빌드만).')}
+      ${th('열람률 (iOS/AOS)', '열람 합 ÷ 수락 합입니다.')}
+      ${th('수신거부', '광고성 알림의 「수신거부」 버튼을 눌러 광고성 수신을 끈 수입니다(괄호는 ÷ 수락). 광고성이 아닌 알림엔 버튼이 없어 0입니다.')}
+      ${th('실패율', '시도 가운데 APNs·FCM이 거절했거나 연결이 끊긴 비율입니다. 숫자를 누르면 사유별 수가 나옵니다.')}
+      ${th('제외율', '발송 대상 후보 기기 가운데 보내지 않고 건너뛴 비율입니다. 빌드 미달(구버전이라 광고성·신기능 알림을 못 받음)과 야간(받는 사람 현지 시각이 허용 시간 밖)을 합친 값입니다.')}
+      <th>마지막 발송</th></tr>
     ${list.map(({ key, s }) => `<tr style="${s.accepted < 20 ? 'opacity:.55' : ''}" title="${s.accepted < 20 ? '수락 20대 미만 — 비율이 쉽게 흔들린다' : ''}">
       <td><b>${esc(label(key))}</b></td><td>${s.count}</td><td>${s.attempted}</td><td>${s.accepted} (${s.accIos}/${s.accAnd})</td>
       <td>${s.opened} (${s.opIos}/${s.opAnd})</td>
       <td><b>${pct(s.openRate)}</b> (${pct(s.accIos ? s.opIos / s.accIos : null)}/${pct(s.accAnd ? s.opAnd / s.accAnd : null)})</td>
-      <td>${s.optedOut} (${pct(s.optOutRate)})</td><td>${pct(s.failRate)}</td><td>${pct(s.skipRate)}</td>
+      <td>${s.optedOut} (${pct(s.optOutRate)})</td>
+      <td>${s.failed ? `<details><summary style="color:var(--bar-empty)">${pct(s.failRate)} (${s.failed})</summary><span class="muted">${reasonList(s.reasons)}</span></details>` : pct(s.failRate)}</td>
+      <td title="빌드 미달 ${s.skippedBuild}대 · 야간 ${s.skippedQuiet}대">${pct(s.skipRate)}<br><span class="muted">빌드 ${s.skippedBuild} · 야간 ${s.skippedQuiet}</span></td>
       <td>${s.last ? KST.format(new Date(s.last)) : '-'}</td></tr>`).join('')}</table>`;
 }
 
