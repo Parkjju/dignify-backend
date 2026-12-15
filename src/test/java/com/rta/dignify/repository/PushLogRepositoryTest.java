@@ -30,7 +30,7 @@ class PushLogRepositoryTest {
 
         pushLogRepository.trim(3);
 
-        List<PushLog> left = pushLogRepository.findTop100ByOrderByIdDesc();
+        List<PushLog> left = pushLogRepository.findAllByOrderByIdDesc();
         assertThat(left).extracting(PushLog::getTitle).containsExactly("t4", "t3", "t2");
         assertThat(left.get(0).getFailureReasons()).containsEntry("ios:BadDeviceToken", 1);
         assertThat(left.get(0).getFailureSample()).hasSize(1);

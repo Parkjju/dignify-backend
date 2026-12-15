@@ -239,6 +239,6 @@ public class AdminService {
 
     @Transactional(readOnly = true)
     public List<PushLog> getPushLogs() {
-        return pushLogRepository.findTop100ByOrderByIdDesc();
+        return pushLogRepository.findAllByOrderByIdDesc();
     }
 }

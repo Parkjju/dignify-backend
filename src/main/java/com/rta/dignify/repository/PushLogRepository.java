@@ -9,7 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 public interface PushLogRepository extends JpaRepository<PushLog, Long> {
-    List<PushLog> findTop100ByOrderByIdDesc();
+    List<PushLog> findAllByOrderByIdDesc();
 
     /// 앱이 알린 열람 1건. ios/android는 그 OS면 1, 아니면 0. 없는 push_id(정리됐거나 엉뚱한 값)면 0행이 바뀌고 끝난다.
     @Modifying(clearAutomatically = true)

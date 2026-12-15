@@ -162,7 +162,32 @@
   <section id="pushlog">
     <h2>발송 이력 <button onclick="loadPushLogs()" style="margin-left:8px">새로고침</button></h2>
     <p class="muted">수락은 APNs·FCM이 알림을 받아 갔다는 뜻이고, 기기에 떴는지는 서버가 알 수 없다. 알림을 누른 수는 앱이 서버에 직접 알려 온 값으로 <b>열람</b> 열에 나온다(그 기능이 들어간 앱 빌드부터).<br>
-      무효 토큰은 앱이 지워진 기기라 그 자리에서 지웠다. 대기는 응답을 20초 안에 못 받은 수다. 최근 100건만 남는다.</p>
+      무효 토큰은 앱이 지워진 기기라 그 자리에서 지웠다. 대기는 응답을 20초 안에 못 받은 수다. 최근 1,000건만 남는다.</p>
+    <div class="row">
+      <select id="lgGroup" onchange="renderPushLogs()">
+        <option value="">묶지 않음 (건별)</option>
+        <option value="type">종류(type)별</option>
+        <option value="kind">회차별 (신곡 am/pm 등 A/B)</option>
+        <option value="title">문구(제목)별</option>
+        <option value="week">주별 (월요일 시작, 한국)</option>
+        <option value="weekday">요일별 (한국)</option>
+        <option value="hour">발송 시각별 (한국 시)</option>
+      </select>
+      <select id="lgPeriod" onchange="renderPushLogs()">
+        <option value="7">최근 7일</option><option value="30" selected>최근 30일</option><option value="90">최근 90일</option><option value="">전체</option>
+      </select>
+      <select id="lgType" onchange="renderPushLogs()">
+        <option value="">모든 종류</option><option value="ad">광고성만</option><option value="notad">광고성 제외</option>
+        <option value="curation">curation</option><option value="weekly_pick">weekly_pick</option><option value="new_release">new_release</option>
+        <option value="notice">notice</option><option value="pick_reaction">pick_reaction</option>
+      </select>
+      <select id="lgSort" onchange="renderPushLogs()">
+        <option value="time">최신순 (묶으면 그룹 순)</option><option value="count">발송 수</option><option value="attempted">시도 수</option>
+        <option value="opened">열람 수</option><option value="openRate">열람률</option><option value="optOutRate">수신거부율</option>
+        <option value="failRate">실패율</option><option value="skipRate">제외율</option>
+      </select>
+    </div>
+    <p class="muted">묶음의 비율은 합계로 낸다(열람 합 ÷ 수락 합) — 건별 비율의 평균이 아니다. 수락 20대 미만 그룹은 흐리게 표시: 한두 명으로 비율이 뒤집힌다.</p>
     <div id="pushLogs"></div>
   </section>
 
@@ -595,6 +620,7 @@ const LOG_COLUMNS = [
   ['무효 토큰', '실패한 기기 가운데, 앱이 삭제되었거나 토큰이 바뀌어서 더 이상 사용할 수 없는 토큰의 수입니다. 서버가 응답을 받은 즉시 이 토큰을 지웠으므로, 다음 발송부터는 대상에서 빠집니다.'],
   ['대기', '발송을 요청했지만 20초 안에 응답을 받지 못한 수입니다. 이 값이 0이 아니라면 APNs나 FCM의 응답이 늦어졌다는 뜻입니다. 반응 알림은 모든 응답을 받은 뒤에 기록하므로 항상 0입니다.'],
   ['응답 완료', '발송을 시작한 시점부터 마지막 응답을 받을 때까지 걸린 시간입니다. 응답을 기다리는 기기가 남아 있으면 -로 표시합니다.'],
+  ['수신거부', '이 알림의 「수신거부」 버튼으로 광고성 수신을 끈 수입니다. 광고성 발송에만 생깁니다.'],
 ];
 
 const KIND = { broadcast: '전체 공지', test: '지정 발송', pick_reaction: '반응 알림' };
@@ -605,10 +631,65 @@ function copyPushId(id) {
   navigator.clipboard.writeText(id).then(() => toast('push_id 복사됨'), () => toast('복사 실패: ' + id));
 }
 
+let pushLogs = [];
+const AD_TYPES = ['curation', 'weekly_pick', 'new_release'];
+const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'];
+const KST_PARTS = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', hourCycle: 'h23' });
+
+// 한국 시각의 연·월·일·요일(0=일)·시. 그룹 키는 전부 한국 기준이다(발송 정책이 한국 시각 기준).
+function kst(iso) {
+  const p = Object.fromEntries(KST_PARTS.formatToParts(new Date(iso)).map(x => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day, wd: ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(p.weekday), h: +p.hour };
+}
+
+const GROUP_KEY = {
+  type: l => l.type,
+  kind: l => l.kind,
+  title: l => l.title || '(제목 없음)',
+  week: l => { const k = kst(l.sentAt), d = new Date(Date.UTC(k.y, k.m - 1, k.d - (k.wd + 6) % 7)); return d.toISOString().slice(0, 10) + ' 주'; },
+  weekday: l => { const k = kst(l.sentAt); return (k.wd + 6) % 7 + '|' + WEEKDAY[k.wd] + '요일'; },   // 앞 숫자는 월요일부터 정렬용
+  hour: l => { const k = kst(l.sentAt); return String(k.h).padStart(2, '0') + '시'; },
+};
+
+function stats(rows) {
+  const sum = f => rows.reduce((a, l) => a + (f(l) || 0), 0);
+  const s = { count: rows.length, candidates: sum(l => l.candidates), skipped: sum(l => l.skippedBuild + l.skippedQuiet),
+    attempted: sum(l => l.attempted), accIos: sum(l => l.acceptedIos), accAnd: sum(l => l.acceptedAndroid),
+    opened: sum(l => l.opened), opIos: sum(l => l.openedIos), opAnd: sum(l => l.openedAndroid),
+    failed: sum(l => l.failed), optedOut: sum(l => l.optedOut), last: rows.reduce((a, l) => l.sentAt > a ? l.sentAt : a, '') };
+  s.accepted = s.accIos + s.accAnd;
+  const r = (n, d) => d ? n / d : null;
+  Object.assign(s, { openRate: r(s.opened, s.accepted), optOutRate: r(s.optedOut, s.accepted), failRate: r(s.failed, s.attempted), skipRate: r(s.skipped, s.candidates) });
+  return s;
+}
+
+const SORT = {
+  count: x => x.s.count, attempted: x => x.s.attempted, opened: x => x.s.opened,
+  openRate: x => x.s.openRate, optOutRate: x => x.s.optOutRate, failRate: x => x.s.failRate, skipRate: x => x.s.skipRate,
+};
+
+function sortRows(list, key) {
+  const f = SORT[key];
+  if (!f) return list;   // time: 받은 순서(최신순) 또는 그룹 키 순 그대로
+  return [...list].sort((a, b) => (f(b) ?? -1) - (f(a) ?? -1));   // 비율이 없는(분모 0) 건 맨 뒤
+}
+
 function loadPushLogs() {
   run(async () => {
-    const logs = await api('GET', '/internal/admin/push/logs');
-    if (!logs.length) return $('#pushLogs').innerHTML = '<p class="muted">발송 이력 없음</p>';
+    pushLogs = await api('GET', '/internal/admin/push/logs');
+    renderPushLogs();
+  });
+}
+
+function renderPushLogs() {
+  const days = $('#lgPeriod').value, type = $('#lgType').value, group = $('#lgGroup').value, sort = $('#lgSort').value;
+  const since = days ? Date.now() - days * 86400000 : 0;
+  let logs = pushLogs.filter(l => new Date(l.sentAt) >= since
+    && (!type || (type === 'ad' ? AD_TYPES.includes(l.type) : type === 'notad' ? !AD_TYPES.includes(l.type) : l.type === type)));
+  if (!logs.length) return $('#pushLogs').innerHTML = '<p class="muted">조건에 맞는 발송 이력 없음</p>';
+  if (group) return renderGroups(logs, group, sort);
+  logs = sortRows(logs.map(l => ({ l, s: stats([l]) })), sort).map(x => x.l);
+  {
     $('#pushLogs').innerHTML = `<table><tr>${LOG_COLUMNS.map(([name, help]) => `<th class="help" title="${esc(help)}">${name}</th>`).join('')}</tr>
       ${logs.map(l => {
         const accepted = l.acceptedIos + l.acceptedAndroid;
@@ -628,9 +709,27 @@ function loadPushLogs() {
           <td title="빌드 미달 ${l.skippedBuild}대 · 현지 새벽 ${l.skippedQuiet}대">${l.skippedBuild + l.skippedQuiet}</td>
           <td>${l.attempted}</td><td>${accepted} (${l.acceptedIos}/${l.acceptedAndroid})</td><td>${rate}</td><td>${l.opened} (${l.openedIos}/${l.openedAndroid})</td><td>${openRate}</td>
           <td>${l.failed ? `<details><summary style="color:var(--bar-empty)">${l.failed}</summary><span class="muted">${reasons}<br>${sample}</span></details>` : 0}</td>
-          <td>${l.invalidated}</td><td>${pending ? `<b style="color:var(--bar-empty)">${pending}</b>` : 0}</td><td>${took}</td></tr>`;
+          <td>${l.invalidated}</td><td>${pending ? `<b style="color:var(--bar-empty)">${pending}</b>` : 0}</td><td>${took}</td><td>${l.optedOut || 0}</td></tr>`;
       }).join('')}</table>`;
-  });
+  }
+}
+
+function renderGroups(logs, group, sort) {
+  const by = {};
+  logs.forEach(l => (by[GROUP_KEY[group](l)] ??= []).push(l));
+  let list = Object.entries(by).map(([key, rows]) => ({ key, s: stats(rows) }));
+  list.sort((a, b) => ['week'].includes(group) ? b.key.localeCompare(a.key) : a.key.localeCompare(b.key));
+  list = sortRows(list, sort);
+  const pct = v => v == null ? '-' : (v * 100).toFixed(1) + '%';
+  const label = k => group === 'kind' ? (KIND[k] || k) : group === 'weekday' ? k.split('|')[1] : k;
+  $('#pushLogs').innerHTML = `<table><tr><th>그룹</th><th>발송 수</th><th>시도</th><th>수락 (iOS/AOS)</th><th>열람 (iOS/AOS)</th>
+      <th>열람률 (iOS/AOS)</th><th>수신거부</th><th>실패율</th><th>제외율</th><th>마지막 발송</th></tr>
+    ${list.map(({ key, s }) => `<tr style="${s.accepted < 20 ? 'opacity:.55' : ''}" title="${s.accepted < 20 ? '수락 20대 미만 — 비율이 쉽게 흔들린다' : ''}">
+      <td><b>${esc(label(key))}</b></td><td>${s.count}</td><td>${s.attempted}</td><td>${s.accepted} (${s.accIos}/${s.accAnd})</td>
+      <td>${s.opened} (${s.opIos}/${s.opAnd})</td>
+      <td><b>${pct(s.openRate)}</b> (${pct(s.accIos ? s.opIos / s.accIos : null)}/${pct(s.accAnd ? s.opAnd / s.accAnd : null)})</td>
+      <td>${s.optedOut} (${pct(s.optOutRate)})</td><td>${pct(s.failRate)}</td><td>${pct(s.skipRate)}</td>
+      <td>${s.last ? KST.format(new Date(s.last)) : '-'}</td></tr>`).join('')}</table>`;
 }
 
 function sendPush() {

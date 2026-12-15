@@ -57,7 +57,8 @@ public class PushService {
     /// iOS가 「수신거부」 액션을 등록해 둔 `UNNotificationCategory` id.
     static final String AD_CATEGORY = "AD_PUSH";
     /// 발송 이력을 몇 건까지 남길지. 어드민 화면이 이만큼을 보여준다.
-    public static final int LOG_KEEP = 100;
+    // ponytail: 고정 상한 1,000행(행당 약 1KB). 묶음 통계가 몇 달치를 보게 한다. 반응 알림이 몰려 기간이 짧아지면 type별 상한으로 나눈다.
+    public static final int LOG_KEEP = 1000;
     /// 공지 발송이 APNs/FCM 응답을 기다리는 한도. 넘기면 받은 데까지만 기록하고 돌아간다.
     private static final long RESULT_WAIT_SECONDS = 20;
 
