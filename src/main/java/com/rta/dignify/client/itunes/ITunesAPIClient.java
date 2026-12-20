@@ -107,10 +107,19 @@ public class ITunesAPIClient {
 
     // KR 스토어프론트로 트랙 id들을 조회해 한글 로컬라이즈 값을 받아온다. (enrichment 크론용)
     public List<ItunesItem> lookupKrByTrackIds(List<String> trackIds) {
+        return lookupKr(trackIds, "ko_kr");
+    }
+
+    // KR 스토어에만 남은 곡의 장르 조회용. ko_kr로 물으면 장르명이 '록'처럼 한글로 와서 genre_name_en과 안 맞는다.
+    public List<ItunesItem> lookupKrInEnglish(List<String> trackIds) {
+        return lookupKr(trackIds, "en_us");
+    }
+
+    private List<ItunesItem> lookupKr(List<String> trackIds, String lang) {
         String ids = String.join(",", trackIds);
 
         ItunesLookupResponse response = restClient.get()
-                .uri("/lookup?id={ids}&entity=song&country=KR&lang=ko_kr", ids)
+                .uri("/lookup?id={ids}&entity=song&country=KR&lang={lang}", ids, lang)
                 .retrieve()
                 .body(ItunesLookupResponse.class);
 

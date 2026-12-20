@@ -28,4 +28,11 @@ public interface ScheduledPushRepository extends JpaRepository<ScheduledPush, Lo
     @Transactional
     @Query("UPDATE ScheduledPush p SET p.status = :to WHERE p.id = :id AND p.status = :from")
     int transition(Long id, Status from, Status to);
+
+    /// 대기 중인 예약의 문구만 바꾼다. 발송 시각이 지난 건 막는다 — `runDue`가 이미 옛 문구를 읽어 갔을 수 있다.
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("UPDATE ScheduledPush p SET p.title = :title, p.body = :body "
+            + "WHERE p.id = :id AND p.status = com.rta.dignify.domain.ScheduledPush.Status.PENDING AND p.sendAt > :now")
+    int reviseText(Long id, String title, String body, Instant now);
 }

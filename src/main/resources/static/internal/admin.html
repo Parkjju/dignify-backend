@@ -235,8 +235,15 @@
       <div class="col">
         <h2>장르별 곡 수</h2>
         <div id="genreStats"></div>
-        <p class="muted">노출 장르 13개 전부 나온다. 0곡이면 빨간 막대 — 곡이 없는 게 아니라 iTunes
-          장르명이 매핑에 없어 버려지는 중일 수 있다(GenreMapping).</p>
+        <p class="muted">iTunes가 준 장르 이름 그대로다(활성 곡만).</p>
+        <h2>합쳐진 장르 되돌리기</h2>
+        <div id="ugStatus" class="muted">예전에 13개로 합쳐 저장한 곡의 원래 장르를 iTunes에서 다시 받아 온다.</div>
+        <div class="bar">
+          <button class="primary" id="ugRun" onclick="unfoldGenres()">되돌리기 시작</button>
+          <button id="ugStop" onclick="ugStop = true" style="display:none">중단</button>
+        </div>
+        <p class="muted">190곡씩, 배치 사이 5초, 탭을 열어둔 동안만. 중단하면 이 브라우저가 위치를 기억했다가 이어서 돈다.
+          iTunes에서 내려간 곡은 지금 장르로 남는다.</p>
       </div>
       <div class="col">
         <h2>한글 이름 보강</h2>
@@ -336,6 +343,24 @@ function play(trackId) {
   p.play();
 }
 
+// 파일명에 못 쓰는 글자(AC/DC의 / 등)는 _로 바꾼다.
+const m4aName = t => `${t.artistName}-${t.trackName}`.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_') + '.m4a';
+
+// 미리듣기(30초) 받기. 다른 도메인 주소라 <a download>만으로는 파일명이 안 먹어서 blob으로 받는다.
+function downloadM4a(trackId) {
+  run(async () => {
+    const t = seen[trackId];
+    if (!t.previewUrl) throw new Error('미리듣기 주소가 없는 곡이다');
+    const res = await fetch(t.previewUrl);
+    if (!res.ok) throw new Error('미리듣기 파일을 못 받았다 (' + res.status + ')');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = m4aName(t);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  });
+}
+
 /* ---------- 큐레이션 ---------- */
 let setItems = [];
 // 화면에 한 번이라도 그린 트랙. 버튼이 id만 넘기면 되도록 여기서 꺼내 쓴다 —
@@ -363,7 +388,7 @@ function search(append, p = '') {
     const data = await (await fetch(url)).json();
     nextCursor[p] = data.nextCursor;
     const add = p ? 'addToSeed' : 'addToSet';
-    const rows = data.items.map(t => trackRow(t, `<button onclick="${add}(${t.trackId})">담기</button>`)).join('')
+    const rows = data.items.map(t => trackRow(t, (p ? '' : `<button title="미리듣기 m4a 받기" onclick="downloadM4a(${t.trackId})">m4a</button>`) + `<button onclick="${add}(${t.trackId})">담기</button>`)).join('')
       + (data.hasMore ? `<div class="bar"><button onclick="search(true,'${p}')">더보기</button></div>` : '');
     out.querySelector('.bar')?.remove();
     if (append) out.insertAdjacentHTML('beforeend', rows);
@@ -506,13 +531,8 @@ async function collectMany(names) {
 function breakdown(r) {
   const parts = [`iTunes <b>${r.found}</b>곡 → 저장 <b>${r.saved}</b>`];
   if (r.duplicate) parts.push(`이미 있음 ${r.duplicate}`);
-  if (r.genreDropped) parts.push(`장르 드롭 <b>${r.genreDropped}</b>`);
   if (r.incomplete) parts.push(`정보 부족 ${r.incomplete}`);
-  let html = parts.join(' · ');
-  if (r.unmappedGenres.length) {
-    html += `<br>드롭된 장르: <b>${esc(r.unmappedGenres.join(', '))}</b> — 남길 장르면 GenreMapping.ALIASES에 추가할 것`;
-  }
-  return html;
+  return parts.join(' · ');
 }
 
 // 수집 → 한글 보강을 한 번에 돈다. 단계마다 요청 하나라 결과가 오는 대로 단계 줄을 다시 그린다.
@@ -838,9 +858,12 @@ function schedulePush() {
   });
 }
 
+let scheduledById = {};
+
 function loadScheduled() {
   run(async () => {
     const list = await api('GET', '/internal/push/scheduled');
+    scheduledById = Object.fromEntries(list.map(p => [p.id, p]));
     if (!list.length) return $('#scheduled').innerHTML = '<p class="muted">예약 없음</p>';
     $('#scheduled').innerHTML = `<table><tr><th>예약 시각(한국)</th><th>문구</th><th>대상</th><th>상태</th></tr>
       ${list.map(p => {
@@ -848,9 +871,28 @@ function loadScheduled() {
                       p.type === 'curation' ? '큐레이션' : '', p.trackIds ? `자동 세트 「${esc(p.setTitle)}」 ${p.trackIds.length}곡` : '', p.force ? 'FORCE' : ''].filter(Boolean).join(' · ');
         const st = SCHEDULE_STATUS[p.status] + (p.status === 'SENT' ? ` ${p.sent}대` : '')
           + (p.status === 'FAILED' ? `<br><span class="muted">${esc(p.error)}</span>` : '')
-          + (p.status === 'PENDING' ? ` <button onclick="cancelScheduled(${p.id})">취소</button>` : '');
-        return `<tr><td>${KST.format(new Date(p.sendAt))}</td><td><b>${esc(p.title)}</b><br><span class="muted">${esc(p.body)}</span></td><td>${cond}</td><td>${st}</td></tr>`;
+          + (p.status === 'PENDING' ? ` <button onclick="editScheduled(${p.id})">수정</button> <button onclick="cancelScheduled(${p.id})">취소</button>` : '');
+        return `<tr><td>${KST.format(new Date(p.sendAt))}</td><td id="sp-${p.id}"><b>${esc(p.title)}</b><br><span class="muted">${esc(p.body)}</span></td><td>${cond}</td><td>${st}</td></tr>`;
       }).join('')}</table>`;
+  });
+}
+
+// 제목·본문만 고친다. 시각·대상·곡은 그대로. 자동 큐레이션 초안도 여기서 고칠 수 있다.
+function editScheduled(id) {
+  const p = scheduledById[id];
+  $('#sp-' + id).innerHTML = `<div class="row"><input id="spT-${id}" placeholder="푸시 제목" value="${esc(p.title)}"></div>
+    <div class="row"><input id="spB-${id}" placeholder="푸시 본문" value="${esc(p.body)}"></div>
+    <div class="bar"><button class="primary" onclick="saveScheduled(${id})">저장</button><button onclick="loadScheduled()">닫기</button></div>`;
+  $('#spT-' + id).focus();
+}
+
+function saveScheduled(id) {
+  const title = $('#spT-' + id).value.trim(), body = $('#spB-' + id).value.trim();
+  if (!title || !body) return toast('제목과 본문을 채울 것');
+  run(async () => {
+    await api('PUT', '/internal/push/scheduled/' + id, { title, body });
+    toast('고쳤다');
+    loadScheduled();
   });
 }
 
@@ -1041,6 +1083,34 @@ async function backfillArtistId() {
   }
   $('#aidRun').style.display = '';
   $('#aidStop').style.display = 'none';
+}
+
+/* ---------- 합쳐진 장르 되돌리기 ---------- */
+let ugStop = false;
+
+async function unfoldGenres() {
+  ugStop = false;
+  $('#ugRun').style.display = 'none';
+  $('#ugStop').style.display = '';
+  let done = 0, changed = 0;
+  try {
+    while (!ugStop) {
+      const r = await api('POST', '/internal/admin/unfold-genres/batch?after=' + (localStorage.ugCursor || 0));
+      done += r.checked;
+      changed += r.matched;
+      $('#ugStatus').innerHTML = `이번에 ${done.toLocaleString()}곡 확인, <b>${changed.toLocaleString()}</b>곡 변경 · 남은 곡 ${r.remaining.toLocaleString()}`;
+      if (r.checked === 0) { delete localStorage.ugCursor; break; }
+      localStorage.ugCursor = r.cursor;
+      // US·KR을 둘 다 물을 수 있어 배치당 iTunes 호출이 최대 2번이다(한도 분당 약 20회).
+      for (let i = 0; i < 5 && !ugStop; i++) await new Promise(r => setTimeout(r, 1000));
+    }
+    toast(ugStop ? `중단했다 — ${done}곡까지 확인` : `끝났다 — ${changed}곡 변경`);
+    loadGenreStats();
+  } catch (e) {
+    toast('실패: ' + e.message);
+  }
+  $('#ugRun').style.display = '';
+  $('#ugStop').style.display = 'none';
 }
 
 /* ---------- 테스트 계정 ---------- */

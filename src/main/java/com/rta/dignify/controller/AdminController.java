@@ -119,6 +119,14 @@ public class AdminController {
         return adminService.backfillArtistIdBatch(after);
     }
 
+    /// 장르 되돌리기 한 배치. 커서 규칙은 backfill-artist-id와 같고 matched는 장르가 바뀐 곡 수다.
+    @PostMapping("/unfold-genres/batch")
+    public ArtistIdBatch unfoldGenreBatch(@RequestHeader("X-Cron-Secret") String secret,
+                                          @RequestParam(defaultValue = "0") long after) {
+        internalSecrets.verifyAdmin(secret);
+        return adminService.unfoldGenreBatch(after);
+    }
+
     @GetMapping("/push/users")
     public PushTargets getPushTargets(@RequestHeader("X-Cron-Secret") String secret) {
         internalSecrets.verifyAdmin(secret);

@@ -47,6 +47,16 @@ public class PushInternalController {
         return scheduledPushService.list();
     }
 
+    public record ScheduledTextUpdate(String title, String body) {}
+
+    @PutMapping("/internal/push/scheduled/{id}")
+    public ResponseEntity<Void> reviseText(@RequestHeader("X-Cron-Secret") String secret, @PathVariable Long id,
+                                           @RequestBody ScheduledTextUpdate body) {
+        internalSecrets.verifyAdmin(secret);
+        scheduledPushService.reviseText(id, body.title(), body.body());
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/internal/push/scheduled/{id}/cancel")
     public ResponseEntity<Void> cancel(@RequestHeader("X-Cron-Secret") String secret, @PathVariable Long id) {
         internalSecrets.verifyAdmin(secret);

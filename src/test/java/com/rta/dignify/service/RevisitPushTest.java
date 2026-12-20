@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({JpaAuditingConfig.class, ClockConfig.class, MoodRecommender.class, NewReleaseService.class, WeeklyPickService.class, CurationAutoService.class, TestAccountService.class,
-        UserService.class, ITunesAPIClient.class, CronBatchService.class, TrackSaveService.class, KoEnrichmentBatchService.class})
+        UserService.class, ITunesAPIClient.class, CronBatchService.class, GenreService.class, TrackSaveService.class, KoEnrichmentBatchService.class})
 class RevisitPushTest {
     @Autowired TestEntityManager em;
     @Autowired NewReleaseService newReleaseService;

@@ -4,6 +4,7 @@ import com.rta.dignify.domain.Track;
 import com.rta.dignify.dto.admin.GenreStat;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -112,6 +113,18 @@ public interface TrackRepository extends JpaRepository<Track, Long> {
     List<Track> findByArtistIdIsNullAndIdGreaterThanOrderById(Long after, Limit limit);
 
     long countByArtistIdIsNull();
+
+    /// 장르 되돌리기용. 커서 이후의 활성 곡.
+    List<Track> findByIsActiveTrueAndIdGreaterThanOrderById(Long after, Limit limit);
+
+    long countByIsActiveTrueAndIdGreaterThan(Long after);
+
+    /// track_vectors.genre_id 사본을 맞춘다. 안 맞추면 다음 load-vectors.sh가 수만 행을 한 번에 고친다.
+    @Modifying
+    @Query(value = "UPDATE track_vectors v SET genre_id = t.genre_id FROM tracks t " +
+            "WHERE t.track_id = v.track_id AND t.external_id IN (:externalIds) AND v.genre_id IS DISTINCT FROM t.genre_id",
+            nativeQuery = true)
+    int syncVectorGenres(List<String> externalIds);
 
     /// 신곡 후보 — 이 시각 이후 저장됐고 발매가 [from, now]인 곡. 재발매 판별은 `NewReleaseService`가 한다.
     @Query("SELECT t FROM Track t WHERE t.createdAt >= :since AND t.createdAt <= :now " +

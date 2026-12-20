@@ -2,6 +2,8 @@ package com.rta.dignify.repository;
 
 import com.rta.dignify.domain.*;
 import com.rta.dignify.global.config.JpaAuditingConfig;
+import com.rta.dignify.dto.itunes.ItunesItem;
+import com.rta.dignify.service.GenreService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -215,5 +217,39 @@ public class TrackRepositoryTest {
         Track reloadedUnmatched = trackRepository.findByExternalIdIn(List.of("ext-2")).get(0);
         assertThat(reloadedUnmatched.displayArtistName(Locale.KOREAN)).isEqualTo("SomeUsArtist");
         assertThat(reloadedUnmatched.displayTrackViewUrl(Locale.KOREAN)).isEqualTo("https://music.apple.com/us/album/2");
+    }
+
+    @Autowired
+    GenreRepository genreRepository;
+    @Autowired
+    org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    private static Track track(String externalId, Genre genre) {
+        return Track.create(externalId, "A", "Album", "Song", "preview", "view", "art", Instant.now(), genre, "US", "ITUNES");
+    }
+
+    @Test
+    @DisplayName("접힌 장르를 iTunes 이름으로 되돌린다 — 처음 보는 장르는 만들고, 조회 안 된 곡은 그대로, 벡터 사본도 맞춘다")
+    void unfoldGenres() {
+        Genre alternative = entityManager.persistAndFlush(Genre.create("Alternative", "얼터너티브"));
+        Track folded = entityManager.persistAndFlush(track("101", alternative));
+        Track gone = entityManager.persistAndFlush(track("102", alternative));
+        String cols = java.util.stream.IntStream.range(0, 32).mapToObj(i -> "v" + i).collect(java.util.stream.Collectors.joining(","));
+        jdbc.update("INSERT INTO track_vectors (track_id, genre_id," + cols + ") VALUES (?, ?" + ",0".repeat(32) + ")",
+                folded.getId(), alternative.getId());
+
+        entityManager.clear();
+
+        int changed = new GenreService(genreRepository, trackRepository).applyItunesGenres(List.of("101", "102"),
+                List.of(new ItunesItem("track", 101L, 1L, "a", "b", "c", "art", "p", "v", null, "Singer/Songwriter", null, "US")));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(changed).isEqualTo(1);
+        Genre unfolded = genreRepository.findByGenreNameEn("Singer/Songwriter").orElseThrow();
+        assertThat(trackRepository.findById(folded.getId()).orElseThrow().getGenre().getId()).isEqualTo(unfolded.getId());
+        assertThat(trackRepository.findById(gone.getId()).orElseThrow().getGenre().getId()).isEqualTo(alternative.getId());
+        assertThat(jdbc.queryForObject("SELECT genre_id FROM track_vectors WHERE track_id = ?", Long.class, folded.getId()))
+                .isEqualTo(unfolded.getId());
     }
 }

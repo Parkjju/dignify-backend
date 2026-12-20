@@ -26,10 +26,10 @@ import com.rta.dignify.repository.TrackRepository;
 import com.rta.dignify.repository.UserDeviceTokenRepository;
 import com.rta.dignify.repository.UserRepository;
 import com.rta.dignify.service.cron.ArtistIdBackfillService;
-import com.rta.dignify.service.cron.GenreMapping;
 import com.rta.dignify.service.cron.KoEnrichmentBatchService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,7 +37,6 @@ import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /// 어드민 화면(/internal/admin.html)이 쓰는 조회/편집. 전부 X-Cron-Secret으로만 막힌다.
 @RequiredArgsConstructor
@@ -57,6 +56,7 @@ public class AdminService {
     private final KoEnrichmentBatchService koEnrichmentBatchService;
     private final ArtistIdBackfillService artistIdBackfillService;
     private final CurationSetRepository curationSetRepository;
+    private final GenreService genreService;
 
     @Transactional(readOnly = true)
     public List<FeedItem> getCurationSet() {
@@ -124,17 +124,26 @@ public class AdminService {
         return iTunesAPIClient.searchArtists(name.trim());
     }
 
-    /// 장르별 곡 수. 곡이 0인 노출 장르도 0으로 채워 넣는다 — 목록에서 빠지면 얇은 게 아니라
-    /// 없는 것처럼 보이고, 매핑이 끊겼을 때(Christian→CCM 같은) 그게 바로 그 증상이다.
     @Transactional(readOnly = true)
     public List<GenreStat> getGenreStats() {
-        List<GenreStat> counted = trackRepository.countByGenre();
-        Set<String> seen = counted.stream().map(GenreStat::genre).collect(Collectors.toSet());
-        return Stream.concat(
-                        counted.stream(),
-                        GenreMapping.canonicalNames().stream().filter(g -> !seen.contains(g)).map(g -> new GenreStat(g, 0)))
-                .sorted(Comparator.comparingLong(GenreStat::tracks).reversed())
-                .toList();
+        return trackRepository.countByGenre();
+    }
+
+    /// 2026-08~12에 13개로 접어 저장한 곡의 장르를 iTunes 원래 이름으로 되돌리는 한 배치(활성 곡만).
+    /// 어떤 곡이 접혔는지 표시가 없어 전부 다시 물어본다. 커서는 화면이 들고 다닌다(artistId 백필과 같은 방식).
+    public ArtistIdBatch unfoldGenreBatch(long after) {
+        List<Track> tracks = trackRepository.findByIsActiveTrueAndIdGreaterThanOrderById(after, Limit.of(LOOKUP_BATCH_SIZE));
+        if (tracks.isEmpty()) return new ArtistIdBatch(0, 0, after, 0);
+
+        List<String> externalIds = tracks.stream().map(Track::getExternalId).toList();
+        List<ItunesItem> items = new ArrayList<>(iTunesAPIClient.lookupSongsByTrackIds(externalIds));
+        Set<String> found = items.stream().map(item -> String.valueOf(item.trackId())).collect(Collectors.toSet());
+        List<String> missing = externalIds.stream().filter(id -> !found.contains(id)).toList();
+        if (!missing.isEmpty()) items.addAll(iTunesAPIClient.lookupKrInEnglish(missing));
+
+        int changed = genreService.applyItunesGenres(externalIds, items);
+        long cursor = tracks.get(tracks.size() - 1).getId();
+        return new ArtistIdBatch(tracks.size(), changed, cursor, trackRepository.countByIsActiveTrueAndIdGreaterThan(cursor));
     }
 
     /// 한글 로컬라이즈가 아직 안 붙은 트랙 수. 새로 수집한 곡은 ko_checked=false로 들어온다.

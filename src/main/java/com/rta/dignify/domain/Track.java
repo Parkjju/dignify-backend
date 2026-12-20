@@ -156,6 +156,10 @@ public class Track extends BaseTimeEntity {
         }
     }
 
+    public void changeGenre(Genre genre) {
+        this.genre = genre;
+    }
+
     // 정크 메타(카라오케/트리뷰트/사운드알라이크/힐링·피트니스 컴필) 수집 차단. 아래 SQL UPDATE와 동일 기준 유지.
     // ponytail: Cover/Instrumental/Backing Track은 정당한 곡 많아 의도적으로 제외(보류).
     private static final Pattern JUNK = Pattern.compile(

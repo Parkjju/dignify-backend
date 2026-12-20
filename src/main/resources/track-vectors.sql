@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS track_vectors (
     v31 REAL NOT NULL,
     -- tracks.genre_id 복제본. 장르 필터를 내적 계산 전에 걸려면 이 테이블에 있어야 한다 —
     -- tracks 조인은 8만5천 행을 다 곱한 뒤에 거르므로 +67ms다.
-    -- genre_id는 수집 시점에 정해지고 이후 안 바뀌므로 복제해도 어긋날 위험이 낮다.
+    -- 지금 피드는 장르를 안 읽는다. 어드민 [장르 되돌리기]가 tracks.genre_id를 바꿀 때 이 사본도 같이 맞춘다.
     -- 채우는 것도 load-vectors.sh다(tracks에서 복사). FK는 일부러 안 건다 — 파생 사본이다.
     genre_id BIGINT
 );

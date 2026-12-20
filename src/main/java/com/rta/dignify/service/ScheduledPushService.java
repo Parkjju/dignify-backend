@@ -37,6 +37,14 @@ public class ScheduledPushService {
         return repository.findTop50ByOrderBySendAtDesc();
     }
 
+    /// 문구만 고친다. 시각·대상·곡은 그대로.
+    public void reviseText(Long id, String title, String body) {
+        if (title == null || title.isBlank() || body == null || body.isBlank())
+            throw new BusinessException(ErrorCode.METHOD_ARGUMENT_NOT_VALID, "제목과 본문은 비울 수 없다");
+        if (repository.reviseText(id, title.strip(), body.strip(), Instant.now()) == 0)
+            throw new BusinessException(ErrorCode.DATA_INTEGRITY_VIOLATION, "고칠 수 없는 예약이다(발송 시각이 지났거나 취소됨)");
+    }
+
     public void cancel(Long id) {
         if (repository.transition(id, Status.PENDING, Status.CANCELED) == 0)
             throw new BusinessException(ErrorCode.DATA_INTEGRITY_VIOLATION, "대기 중인 예약이 아니다(이미 발송됐거나 취소됨)");

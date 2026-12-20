@@ -35,7 +35,7 @@ class CollectByArtistTest {
     }
 
     private CronBatchService.SaveResult saveResult(int saved) {
-        return new CronBatchService.SaveResult(saved, saved, 0, 0, 0, List.of());
+        return new CronBatchService.SaveResult(saved, saved, 0, 0);
     }
 
     private ItunesItem song(long trackId) {
